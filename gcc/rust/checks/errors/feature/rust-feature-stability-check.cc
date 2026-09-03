@@ -29,7 +29,7 @@ namespace Rust {
 namespace HIR {
 
 namespace {
-tl::optional<std::pair<std::string, Stability>>
+gcc::optional<std::pair<std::string, Stability>>
 parse_stability_attribute (const std::vector<AST::Attribute> &attributes)
 {
   for (const AST::Attribute &attr : attributes)
@@ -61,7 +61,7 @@ parse_stability_attribute (const std::vector<AST::Attribute> &attributes)
 	    }
 	}
     }
-  return tl::nullopt;
+  return gcc::nullopt;
 }
 } // namespace
 
@@ -218,7 +218,7 @@ StabilityChecker::visit (AST::QualifiedPathInType &expr)
 	  }
 }
 
-tl::optional<std::pair<CrateNum, const AST::AttrVec &>>
+gcc::optional<std::pair<CrateNum, const AST::AttrVec &>>
 StabilityChecker::get_crate_num_and_outer_attrs (HirId hir_id)
 {
   if (auto item = mappings.hir.items.lookup (hir_id))
@@ -256,7 +256,7 @@ StabilityChecker::get_crate_num_and_outer_attrs (HirId hir_id)
       extern_item->first->get_mappings ().get_crate_num (),
       extern_item.value ().first->get_outer_attrs ());
 
-  return tl::nullopt;
+  return gcc::nullopt;
 }
 
 void
