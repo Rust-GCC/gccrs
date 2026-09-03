@@ -76,7 +76,7 @@ public:
     else
       {
 	translated
-	  = new HIR::EnumItem (mapping, item.get_identifier (), tl::nullopt,
+	  = new HIR::EnumItem (mapping, item.get_identifier (), gcc::nullopt,
 			       item.get_outer_attrs (), item.get_locus ());
       }
   }
@@ -124,7 +124,7 @@ public:
       {
 	translated
 	  = new HIR::EnumItemTuple (mapping, item.get_identifier (),
-				    tl::nullopt, std::move (fields),
+				    gcc::nullopt, std::move (fields),
 				    item.get_outer_attrs (), item.get_locus ());
       }
   }
@@ -175,7 +175,7 @@ public:
     else
       {
 	translated = new HIR::EnumItemStruct (mapping, item.get_identifier (),
-					      tl::nullopt, std::move (fields),
+					      gcc::nullopt, std::move (fields),
 					      item.get_outer_attrs (),
 					      item.get_locus ());
       }

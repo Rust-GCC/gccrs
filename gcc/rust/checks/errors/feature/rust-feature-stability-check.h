@@ -54,7 +54,7 @@ private:
   Analysis::Mappings &mappings;
   Resolver2_0::FinalizedNameResolutionContext &name_ctx;
 
-  tl::optional<std::pair<CrateNum, const AST::AttrVec &>>
+  gcc::optional<std::pair<CrateNum, const AST::AttrVec &>>
   get_crate_num_and_outer_attrs (HirId hir_id);
   void stability_error (location_t locus, const char *feature_name);
   void check_stability (location_t locus, NodeId nodeid);

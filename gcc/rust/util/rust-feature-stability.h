@@ -19,7 +19,8 @@
 #ifndef RUST_FEATURE_STABILITY_H
 #define RUST_FEATURE_STABILITY_H
 
-#include "optional.h"
+#include "rust-system.h"
+#include "stdbackport/optional"
 #include "rust-attribute-values.h"
 
 namespace Rust {
@@ -31,7 +32,7 @@ enum class Stability
 
 };
 
-inline tl::optional<Stability>
+inline gcc::optional<Stability>
 stability_of_attr (const std::string &attr_name)
 {
   if (attr_name == Values::Attributes::STABLE)
@@ -43,7 +44,7 @@ stability_of_attr (const std::string &attr_name)
   else if (attr_name == Values::Attributes::RUSTC_CONST_UNSTABLE)
     return Stability::UNSTABLE;
 
-  return tl::nullopt;
+  return gcc::nullopt;
 }
 
 } // namespace Rust
