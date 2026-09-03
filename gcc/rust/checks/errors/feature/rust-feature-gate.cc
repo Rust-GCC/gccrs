@@ -55,7 +55,7 @@ FeatureGate::visit (AST::Crate &crate)
       if (feature == "libc" || feature == "test")
 	continue;
 
-      tl::optional<Stability> found_stability = tl::nullopt;
+      gcc::optional<Stability> found_stability = gcc::nullopt;
       auto fpair = defined_lib_features.find (feature);
       if (fpair != defined_lib_features.end ())
 	found_stability = fpair->second;
