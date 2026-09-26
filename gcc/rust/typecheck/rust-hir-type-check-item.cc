@@ -385,7 +385,8 @@ TypeCheckItem::visit (HIR::TypeAlias &alias)
 
   std::vector<TyTy::SubstitutionParamMapping> substitutions;
   if (alias.has_generics ())
-    resolve_generic_params (HIR::Item::ItemKind::TypeAlias, alias.get_locus (),
+    resolve_generic_params (alias.get_mappings ().get_defid (),
+			    HIR::Item::ItemKind::TypeAlias, alias.get_locus (),
 			    alias.get_generic_params (), substitutions);
 
   TyTy::BaseType *actual_type
@@ -406,7 +407,8 @@ TypeCheckItem::visit (HIR::TupleStruct &struct_decl)
 
   std::vector<TyTy::SubstitutionParamMapping> substitutions;
   if (struct_decl.has_generics ())
-    resolve_generic_params (HIR::Item::ItemKind::Struct,
+    resolve_generic_params (struct_decl.get_mappings ().get_defid (),
+			    HIR::Item::ItemKind::Struct,
 			    struct_decl.get_locus (),
 			    struct_decl.get_generic_params (), substitutions);
 
@@ -493,7 +495,8 @@ TypeCheckItem::visit (HIR::StructStruct &struct_decl)
 
   std::vector<TyTy::SubstitutionParamMapping> substitutions;
   if (struct_decl.has_generics ())
-    resolve_generic_params (HIR::Item::ItemKind::Struct,
+    resolve_generic_params (struct_decl.get_mappings ().get_defid (),
+			    HIR::Item::ItemKind::Struct,
 			    struct_decl.get_locus (),
 			    struct_decl.get_generic_params (), substitutions);
 
@@ -594,7 +597,8 @@ TypeCheckItem::visit (HIR::Enum &enum_decl)
   auto lifetime_pin = context->push_clean_lifetime_resolver ();
   std::vector<TyTy::SubstitutionParamMapping> substitutions;
   if (enum_decl.has_generics ())
-    resolve_generic_params (HIR::Item::ItemKind::Enum, enum_decl.get_locus (),
+    resolve_generic_params (enum_decl.get_mappings ().get_defid (),
+			    HIR::Item::ItemKind::Enum, enum_decl.get_locus (),
 			    enum_decl.get_generic_params (), substitutions);
 
   TyTy::RegionConstraints region_constraints;
@@ -670,7 +674,8 @@ TypeCheckItem::visit (HIR::Union &union_decl)
   auto lifetime_pin = context->push_clean_lifetime_resolver ();
   std::vector<TyTy::SubstitutionParamMapping> substitutions;
   if (union_decl.has_generics ())
-    resolve_generic_params (HIR::Item::ItemKind::Union, union_decl.get_locus (),
+    resolve_generic_params (union_decl.get_mappings ().get_defid (),
+			    HIR::Item::ItemKind::Union, union_decl.get_locus (),
 			    union_decl.get_generic_params (), substitutions);
 
   TyTy::RegionConstraints region_constraints;
@@ -939,7 +944,8 @@ TypeCheckItem::resolve_function_signature (HIR::Function &function)
 {
   std::vector<TyTy::SubstitutionParamMapping> substitutions;
   if (function.has_generics ())
-    resolve_generic_params (HIR::Item::ItemKind::Function,
+    resolve_generic_params (function.get_mappings ().get_defid (),
+			    HIR::Item::ItemKind::Function,
 			    function.get_locus (),
 			    function.get_generic_params (), substitutions);
 
@@ -1156,7 +1162,8 @@ TypeCheckItem::resolve_impl_block_substitutions (HIR::ImplBlock &impl_block,
 {
   std::vector<TyTy::SubstitutionParamMapping> substitutions;
   if (impl_block.has_generics ())
-    resolve_generic_params (HIR::Item::ItemKind::Impl, impl_block.get_locus (),
+    resolve_generic_params (impl_block.get_mappings ().get_defid (),
+			    HIR::Item::ItemKind::Impl, impl_block.get_locus (),
 			    impl_block.get_generic_params (), substitutions);
 
   TyTy::RegionConstraints region_constraints;
