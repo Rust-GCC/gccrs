@@ -1012,9 +1012,10 @@ TypeResolveGenericParam::apply_trait_bounds (HIR::TypeParam &param,
 
 void
 ResolveWhereClauseItem::Resolve (HIR::WhereClauseItem &item,
-				 TyTy::RegionConstraints &region_constraints)
+				 TyTy::RegionConstraints &region_constraints,
+				 TyTy::PredicateSet &item_predicates)
 {
-  ResolveWhereClauseItem resolver (region_constraints);
+  ResolveWhereClauseItem resolver (region_constraints, item_predicates);
 
   auto binder_pin = resolver.context->push_lifetime_binder ();
 
@@ -1033,9 +1034,9 @@ ResolveWhereClauseItem::Resolve (HIR::WhereClauseItem &item,
 void
 ResolveWhereClauseItem::Resolve (HIR::WhereClause &clause,
 				 TyTy::RegionConstraints &region_constraints,
-				 TyTy::BaseType *trait_item_self)
+				 TyTy::PredicateSet &item_predicates)
 {
-  ResolveWhereClauseItem resolver (region_constraints, trait_item_self);
+  ResolveWhereClauseItem resolver (region_constraints, item_predicates);
 
   class PlainTypePath : public HIR::HIRTypeVisitor
   {
@@ -1079,13 +1080,12 @@ ResolveWhereClauseItem::Resolve (HIR::WhereClause &clause,
       }
 
   resolver.defer_bindings = false;
-  resolver.complete_bindings = true;
   for (auto &item : clause.get_items ())
     {
       if (item->get_item_type () == HIR::WhereClauseItem::TYPE_BOUND)
 	resolver.visit (static_cast<HIR::TypeBoundWhereClauseItem &> (*item));
       else
-	Resolve (*item, region_constraints);
+	Resolve (*item, region_constraints, item_predicates);
     }
 }
 
@@ -1128,14 +1128,6 @@ ResolveWhereClauseItem::visit (HIR::TypeBoundWhereClauseItem &item)
 
   if (defer_bindings && binding->get_kind () != TyTy::TypeKind::PARAM)
     return;
-
-  // `Self: Bound` on a trait item constrains that item only
-  if (trait_item_self != nullptr)
-    {
-      auto *param = binding->try_as<TyTy::ParamType> ();
-      if (param != nullptr && param->is_implicit_self_trait ())
-	binding = trait_item_self;
-    }
 
   // FIXME double check there might be a trait cycle here see TypeParam handling
 
@@ -1180,8 +1172,12 @@ ResolveWhereClauseItem::visit (HIR::TypeBoundWhereClauseItem &item)
 	}
     }
 
-  // FIXME: retain where-clause predicates on the owning item. Completing
-  // associated bindings must update those predicates, not the binding type.
+  // Only retain the completed pass, including its associated bindings.
+  if (!defer_bindings)
+    {
+      for (const auto &bound : specified_bounds)
+	item_predicates.add (binding, bound);
+    }
 }
 
 } // namespace Resolver
