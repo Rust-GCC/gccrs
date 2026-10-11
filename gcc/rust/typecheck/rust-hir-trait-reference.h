@@ -104,6 +104,8 @@ public:
   // the trait will not be stored in its own map yet
   void on_resolved (const TraitReference *tref);
 
+  void resolve_associated_type_bounds (const TraitReference *tref);
+
   void resolve_default_function_body (const TraitReference *tref);
 
   bool is_object_safe () const;
@@ -209,7 +211,7 @@ public:
   void get_trait_items_and_supers (
     std::vector<const TraitItemReference *> &result) const;
 
-  void on_resolved ();
+  void on_resolved (HIR::WhereClause &where_clause);
 
   void resolve_default_function_bodies ();
 

@@ -171,6 +171,13 @@ TraitItemReference::get_type_from_fn (/*const*/ HIR::TraitItemFunc &fn) const
 
   HIR::TraitFunctionDecl &function = fn.get_decl ();
   TyTy::PredicateSet item_predicates;
+  auto trait_predicates
+    = context->lookup_item_predicates (trait->get_mappings ().get_defid ());
+  if (trait_predicates.has_value ())
+    {
+      item_predicates = *trait_predicates.value ();
+    }
+
   if (function.has_generics ())
     {
       TypeCheckBase::ResolveGenericParams (item_predicates,

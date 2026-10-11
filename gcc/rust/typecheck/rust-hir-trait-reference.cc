@@ -18,6 +18,7 @@
 
 #include "rust-hir-trait-reference.h"
 #include "rust-hir-type-check.h"
+#include "rust-hir-type-check-type.h"
 
 namespace Rust {
 namespace Resolver {
@@ -354,7 +355,7 @@ TraitReference::get_trait_items_and_supers (
 }
 
 void
-TraitReference::on_resolved ()
+TraitReference::on_resolved (HIR::WhereClause &where_clause)
 {
   for (auto &item : item_refs)
     {
@@ -362,6 +363,21 @@ TraitReference::on_resolved ()
 	  == TraitItemReference::TraitItemType::TYPE)
 	item.on_resolved (this);
     }
+
+  auto context = TypeCheckContext::get ();
+  TyTy::RegionConstraints region_constraints;
+  ResolveWhereClauseItem::Resolve (
+    where_clause, region_constraints,
+    context->get_item_predicate_slot (get_defid ()));
+  // FIXME: retain trait-level region constraints.
+
+  for (auto &item : item_refs)
+    {
+      if (item.get_trait_item_type ()
+	  == TraitItemReference::TraitItemType::TYPE)
+	item.resolve_associated_type_bounds (this);
+    }
+
   for (auto &item : item_refs)
     {
       if (item.get_trait_item_type ()
@@ -402,7 +418,7 @@ TraitReference::is_object_safe (bool emit_error, location_t locus) const
 	non_object_super_traits.push_back (super_trait.get ());
     }
 
-  std::vector<const Resolver::TraitItemReference *> non_object_safe_items;
+  std::vector<const TraitItemReference *> non_object_safe_items;
   for (auto &item : get_trait_items ())
     {
       if (!item.is_object_safe ())

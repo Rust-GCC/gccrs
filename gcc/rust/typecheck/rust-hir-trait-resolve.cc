@@ -267,7 +267,7 @@ TraitResolver::resolve_trait (HIR::Trait *trait_reference)
   rust_assert (self != nullptr);
   context->get_item_predicate_slot (trait_id) = std::move (item_predicates);
 
-  // Resolve Self and supertrait predicates. Item ownership is not wired up yet.
+  // Resolve Self and supertrait predicates.
   std::vector<TyTy::TypeBoundPredicate> specified_bounds;
 
   // copy the substitition mappings
@@ -282,6 +282,8 @@ TraitResolver::resolve_trait (HIR::Trait *trait_reference)
 				 std::move (self_subst_copy),
 				 BoundPolarity::RegularBound,
 				 trait_reference->get_locus ());
+  context->get_item_predicate_slot (trait_id)
+    .add (self, specified_bounds.back ());
 
   // look for any
   std::vector<TyTy::TypeBoundPredicate> super_traits;
@@ -307,7 +309,7 @@ TraitResolver::resolve_trait (HIR::Trait *trait_reference)
 	    }
 	}
     }
-  // FIXME: retain Self and supertrait assumptions in item predicates.
+  // FIXME: retain supertrait assumptions in item predicates.
 
   context->block_context ().enter (TypeCheckBlockContextItem (trait_reference));
   std::vector<TraitItemReference> item_refs;
@@ -339,7 +341,7 @@ TraitResolver::resolve_trait (HIR::Trait *trait_reference)
   // hook to allow the trait to resolve its optional item blocks, we cant
   // resolve the blocks of functions etc because it can end up in a recursive
   // loop of trying to resolve traits as required by the types
-  tref->on_resolved ();
+  tref->on_resolved (trait_reference->get_where_clause ());
   context->block_context ().exit ();
 
   return tref;
@@ -450,15 +452,45 @@ TraitItemReference::resolve_item (const TraitReference *tref,
 				{}, {}, inherited_count);
 
   context->insert_type (type.get_mappings (), projection);
+}
 
-  // Resolve the bounds declared on the associated type itself:
-  //
-  //     type IntoIter: Iterator<Item = Self::Item>
-  //
-  // FIXME: retain these in item predicates for satisfies_bound.
+void
+TraitItemReference::resolve_associated_type_bounds (const TraitReference *tref)
+{
+  ItemPredicateGuard predicate_guard (get_mappings ().get_defid ());
+  auto &type = static_cast<HIR::TraitItemType &> (*hir_trait_item);
+
+  tl::optional<TypeCheckContext::LifetimeResolverGuard> binder_pin;
+  if (type.has_generics ())
+    {
+      binder_pin.emplace (*context,
+			  TypeCheckContext::LifetimeResolverGuard::BINDER);
+      for (auto &param : type.get_generic_params ())
+	{
+	  if (param->get_kind () == HIR::GenericParam::GenericKind::LIFETIME)
+	    {
+	      auto &lifetime_param = static_cast<HIR::LifetimeParam &> (*param);
+	      context->intern_and_insert_lifetime (lifetime_param.get_lifetime ());
+	    }
+	}
+    }
+
+  auto &item_predicates
+    = context->get_item_predicate_slot (type.get_mappings ().get_defid ());
+  TyTy::PredicateSet combined_predicates;
+  auto trait_predicates = context->lookup_item_predicates (tref->get_defid ());
+  if (trait_predicates.has_value ())
+    {
+      combined_predicates = *trait_predicates.value ();
+    }
+  for (const auto &predicate : item_predicates.get_trait_predicates ())
+    combined_predicates.add (predicate.self, predicate.bound);
+  item_predicates = std::move (combined_predicates);
+
+  auto projection = get_tyty ()->as<TyTy::ProjectionType> ();
+
   if (type.has_type_param_bounds ())
     {
-      std::vector<TyTy::TypeBoundPredicate> trait_item_bounds;
       for (auto &bound : type.get_type_param_bounds ())
 	{
 	  if (bound->get_bound_type ()
@@ -470,9 +502,18 @@ TraitItemReference::resolve_item (const TraitReference *tref,
 	    tl::nullopt /*this will setup a PLACEHOLDER for self*/,
 	    BoundPolarity::RegularBound, false, true);
 	  if (!predicate.is_error ())
-	    trait_item_bounds.push_back (std::move (predicate));
+	    {
+	      context->get_item_predicate_slot (type.get_mappings ().get_defid ())
+		.add (projection, predicate);
+
+	      // GAT parameters are local to the associated item.
+	      if (!type.has_generics ())
+		{
+		  context->get_item_predicate_slot (tref->get_defid ())
+		    .add (projection, predicate);
+		}
+	    }
 	}
-      // Type objects no longer own these predicates.
     }
 }
 
