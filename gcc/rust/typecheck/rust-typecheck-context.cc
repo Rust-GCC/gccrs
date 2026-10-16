@@ -949,22 +949,34 @@ TypeCheckContext::compute_inference_variables (bool emit_error)
 
   resolve_deferred_operator_overloads ();
 
-  iterate ([&] (HirId id, TyTy::BaseType *ty) mutable -> bool {
-    return compute_infer_var (id, ty, emit_error);
+  iterate ([this] (HirId id, TyTy::BaseType *ty) {
+    default_infer_var (id, ty);
+    return true;
   });
 
   resolve_deferred_operator_overloads ();
+
+  if (!emit_error)
+    return;
+
+  // Defaulting can unblock operators that resolve other inference variables.
+  auto &mappings = Analysis::Mappings::get ();
+  iterate ([&] (HirId id, TyTy::BaseType *ty) {
+    if (ty->get_kind () == TyTy::TypeKind::INFER)
+      rust_error_at (mappings.lookup_location (id), ErrorCode::E0282,
+		     "type annotations needed");
+    return true;
+  });
 }
 
-bool
-TypeCheckContext::compute_infer_var (HirId id, TyTy::BaseType *ty,
-				     bool emit_error)
+void
+TypeCheckContext::default_infer_var (HirId id, TyTy::BaseType *ty)
 {
   auto &mappings = Analysis::Mappings::get ();
 
   // nothing to do
   if (ty->get_kind () != TyTy::TypeKind::INFER)
-    return true;
+    return;
 
   TyTy::InferType *infer_var = static_cast<TyTy::InferType *> (ty);
   TyTy::BaseType *default_type;
@@ -980,12 +992,7 @@ TypeCheckContext::compute_infer_var (HirId id, TyTy::BaseType *ty,
 		  current->debug_str ().c_str ());
   bool ok = infer_var->default_type (&default_type);
   if (!ok)
-    {
-      if (emit_error)
-	rust_error_at (mappings.lookup_location (id), ErrorCode::E0282,
-		       "type annotations needed");
-      return true;
-    }
+    return;
 
   rust_debug_loc (mappings.lookup_location (id), "default type selected: %s",
 		  default_type->debug_str ().c_str ());
@@ -997,8 +1004,6 @@ TypeCheckContext::compute_infer_var (HirId id, TyTy::BaseType *ty,
   rust_assert (result->get_kind () != TyTy::TypeKind::ERROR);
   result->set_ref (id);
   insert_implicit_type (id, result);
-
-  return true;
 }
 
 TyTy::VarianceAnalysis::CrateCtx &

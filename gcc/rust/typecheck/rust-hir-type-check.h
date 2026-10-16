@@ -360,7 +360,7 @@ private:
 
   TypeCheckContext ();
 
-  bool compute_infer_var (HirId id, TyTy::BaseType *ty, bool emit_error);
+  void default_infer_var (HirId id, TyTy::BaseType *ty);
   bool compute_ambigious_op_overload (HirId id, DeferredOpOverload &op);
 
   std::map<NodeId, HirId> node_id_refs;
