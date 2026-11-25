@@ -646,18 +646,18 @@ TyTyResolveCompile::visit (const TyTy::ADTType &type)
   // later on in the gcc middle-end?
   if (repr.repr_kind != TyTy::ADTType::ReprKind::TRANSPARENT)
     {
-      if (repr.pack)
+      if (repr.align_packed == TyTy::ADTType::PACKED)
 	{
 	  TYPE_PACKED (type_record) = 1;
-	  if (repr.pack > 1)
+	  if (repr.align_packed_value > 1)
 	    {
-	      SET_TYPE_ALIGN (type_record, repr.pack * 8);
+	      SET_TYPE_ALIGN (type_record, repr.align_packed_value * 8);
 	      TYPE_USER_ALIGN (type_record) = 1;
 	    }
 	}
-      else if (repr.align)
+      else if (repr.align_packed == TyTy::ADTType::ALIGN)
 	{
-	  SET_TYPE_ALIGN (type_record, repr.align * 8);
+	  SET_TYPE_ALIGN (type_record, repr.align_packed_value * 8);
 	  TYPE_USER_ALIGN (type_record) = 1;
 	}
       layout_type (type_record);
