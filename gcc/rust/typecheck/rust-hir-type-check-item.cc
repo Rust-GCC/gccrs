@@ -513,6 +513,15 @@ TypeCheckItem::visit (HIR::StructStruct &struct_decl)
   TyTy::ADTType::ReprOptions repr
     = parse_repr_options (attrs, struct_decl.get_locus ());
 
+  if (repr.repr_kind == TyTy::ADTType::ReprKind::INT)
+    {
+      rust_error_at (struct_decl.get_locus (),
+		     "integer representation cannot be used on structs");
+      infered = new TyTy::ErrorType (struct_decl.get_mappings ().get_hirid ());
+      context->insert_type (struct_decl.get_mappings (), infered);
+      return;
+    }
+
   std::vector<TyTy::VariantDef *> variants;
   auto *type = new TyTy::ADTType (
     struct_decl.get_mappings ().get_defid (),
@@ -619,6 +628,12 @@ TypeCheckItem::visit (HIR::Enum &enum_decl)
   const AST::AttrVec &attrs = enum_decl.get_outer_attrs ();
   TyTy::ADTType::ReprOptions repr
     = parse_repr_options (attrs, enum_decl.get_locus ());
+  if (repr.align_packed == TyTy::ADTType::PACKED)
+    {
+      rust_error_at (enum_decl.get_locus (),
+		     "the %<repr(packed)%> attribute cannot be used on enums");
+      return;
+    }
 
   std::vector<TyTy::VariantDef *> variants;
   auto *type = new TyTy::ADTType (
