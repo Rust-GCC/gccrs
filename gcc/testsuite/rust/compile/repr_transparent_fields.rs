@@ -38,3 +38,8 @@ struct Corge {
     empty_array: [i32; 0],
     foo: i32,
 }
+
+#[repr(transparent, u8)]
+enum Grault { // { dg-error "transparent struct cannot have other repr hints" }
+    Foo
+}
