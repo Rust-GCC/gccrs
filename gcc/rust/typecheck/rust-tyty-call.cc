@@ -57,6 +57,145 @@ emit_unexpected_argument_error (location_t loc,
 		 unexpected_arg_count);
 }
 
+static void
+debug_call_predicates (const char *stage, const PredicateSet &predicates,
+		       location_t locus)
+{
+  for (const auto &predicate : predicates.get_trait_predicates ())
+    {
+      const auto &arguments = predicate.bound.get_substitution_arguments ();
+      rust_debug_loc (locus, "call predicates %s: subject=%s bound=%s args=%s",
+		      stage, predicate.self->debug_str ().c_str (),
+		      predicate.bound.as_name ().c_str (),
+		      arguments.as_string ().c_str ());
+      for (const auto &binding : arguments.get_binding_args ())
+	rust_debug_loc (locus, "call predicates %s: binding %s=%s", stage,
+			binding.first.c_str (),
+			binding.second->debug_str ().c_str ());
+      for (const auto &constraint : arguments.get_constraint_args ())
+	rust_debug_loc (locus, "call predicates %s: constraint %s=%s", stage,
+			constraint.first.c_str (),
+			constraint.second->debug_str ().c_str ());
+    }
+}
+
+static bool
+same_call_bound (const TypeBoundPredicate &lhs, const TypeBoundPredicate &rhs)
+{
+  if (lhs.get_id () != rhs.get_id ()
+      || lhs.get_polarity () != rhs.get_polarity ())
+    return false;
+
+  const auto &left_args = lhs.get_substitution_arguments ();
+  const auto &right_args = rhs.get_substitution_arguments ();
+  const auto &left_mappings = left_args.get_mappings ();
+  const auto &right_mappings = right_args.get_mappings ();
+  if (left_mappings.size () != right_mappings.size ())
+    return false;
+
+  // The explicit TraitPredicate subject is compared separately. The first
+  // trait substitution is the synthetic Self placeholder, which is cloned
+  // into each TypeBoundPredicate and therefore has no stable identity.
+  for (size_t i = 1; i < left_mappings.size (); i++)
+    {
+      BaseType *left = left_mappings.at (i).get_tyty ();
+      BaseType *right = right_mappings.at (i).get_tyty ();
+      if ((left == nullptr) != (right == nullptr))
+	return false;
+      if (left != nullptr && !same_subject (left, right))
+	return false;
+    }
+
+  auto same_values = [] (const std::map<std::string, BaseType *> &left,
+			 const std::map<std::string, BaseType *> &right) {
+    if (left.size () != right.size ())
+      return false;
+    for (const auto &value : left)
+      {
+	auto it = right.find (value.first);
+	if (it == right.end () || !same_subject (value.second, it->second))
+	  return false;
+      }
+    return true;
+  };
+
+  return same_values (left_args.get_binding_args (),
+		      right_args.get_binding_args ())
+	 && same_values (left_args.get_constraint_args (),
+			 right_args.get_constraint_args ());
+}
+
+static bool
+check_call_predicates (const PredicateSet &requirements,
+		       Resolver::TypeCheckContext *context, DefId callee,
+		       SubstitutionArgumentMappings &arguments,
+		       location_t locus)
+{
+  auto caller_predicates = context->get_current_predicates ();
+  auto &mappings = Analysis::Mappings::get ();
+  tl::optional<DefId> trait_owner;
+  auto trait_item = mappings.lookup_trait_item_defid (callee);
+  if (trait_item.has_value ())
+    trait_owner = mappings
+		    .lookup_trait_item_mapping (
+		      trait_item.value ()->get_mappings ().get_hirid ())
+		    ->get_mappings ()
+		    .get_defid ();
+
+  tl::optional<PredicateSet> inherited_requirements;
+  if (trait_owner.has_value ())
+    {
+      auto inherited = context->lookup_item_predicates (trait_owner.value ());
+      if (inherited.has_value ())
+	inherited_requirements = inherited.value ()->instantiate (arguments);
+    }
+
+  for (const auto &requirement : requirements.get_trait_predicates ())
+    {
+      BaseType *subject = requirement.self->destructure ();
+      bool satisfied = false;
+
+      // Trait-item sets include parent-trait assumptions. Those describe the
+      // trait contract and are established when selecting the item.
+      if (inherited_requirements.has_value ())
+	for (auto *inherited :
+	     inherited_requirements.value ().specified_bounds_for (subject))
+	  if (same_call_bound (*inherited, requirement.bound))
+	    {
+	      satisfied = true;
+	      break;
+	    }
+
+      if (!satisfied && caller_predicates.has_value ())
+	{
+	  auto assumptions
+	    = caller_predicates.value ()->specified_bounds_for (subject);
+	  for (auto *assumption : assumptions)
+	    if (same_call_bound (*assumption, requirement.bound))
+	      {
+		satisfied = true;
+		break;
+	      }
+	}
+
+      // Keep the existing impl probe and its inference behavior. This check
+      // only changes where item-owned assumptions are found.
+      if (!satisfied)
+	satisfied = subject->satisfies_bound (requirement.bound, false);
+
+      if (!satisfied)
+	{
+	  rust_error_at (locus, ErrorCode::E0277,
+			 "the trait bound %<%s: %s%> is not satisfied",
+			 subject->as_string ().c_str (),
+			 requirement.bound.as_name ().c_str ());
+	  return false;
+	}
+    }
+
+  return true;
+}
+
 static bool
 validate_call_argument_associated_impl_bounds (BaseType *param_ty,
 					       BaseType *argument_ty,
@@ -214,12 +353,40 @@ TypeCheckCallExpr::visit (FnType &type)
     }
   call.set_const_argument_indexes (indexes);
 
+  auto *ctx = Resolver::TypeCheckContext::get ();
+  auto declared = ctx->lookup_item_predicates (type.get_predicate_owner ());
+  tl::optional<PredicateSet> requirements;
+  auto &arguments = type.get_substitution_arguments ();
+  bool missing_mappings = type.has_substitutions ()
+			  && (arguments.is_empty () || arguments.is_error ());
+  if (missing_mappings)
+    {
+      rust_debug_loc (
+	call.get_locus (),
+	"skipping call predicate instantiation: missing or invalid "
+	"generic arguments");
+    }
+  else if (declared.has_value ())
+    {
+      debug_call_predicates ("declaration", *declared.value (),
+			     call.get_locus ());
+      requirements = declared.value ()->instantiate (arguments);
+      if (!requirements.has_value ())
+	{
+	  rust_debug_loc (call.get_locus (),
+			  "failed to instantiate call predicates");
+	}
+      else
+	{
+	  debug_call_predicates ("instantiated", requirements.value (),
+				 call.get_locus ());
+	}
+    }
+
   // if the surrounding context has pushed an expected type, try unifying it
   // with the fn's return type before checking arguments. This lets the callee
   // result constrain inference variables that may appear in parameter
   // projections.
-
-  auto *ctx = Resolver::TypeCheckContext::get ();
   TyTy::BaseType *expected = ctx->peek_expected_type ();
   const TyTy::BaseType *return_infer
     = type.get_return_type ()->contains_infer ();
@@ -361,6 +528,18 @@ TypeCheckCallExpr::visit (FnType &type)
       emit_unexpected_argument_error (call.get_locus (), (unsigned long) i,
 				      (unsigned long) call.num_params ());
       return;
+    }
+
+  if (requirements.has_value ())
+    {
+      debug_call_predicates ("after coercion", requirements.value (),
+			     call.get_locus ());
+      debug_call_predicates ("declaration after coercion", *declared.value (),
+			     call.get_locus ());
+      if (!check_call_predicates (requirements.value (), ctx,
+				  type.get_predicate_owner (), arguments,
+				  call.get_locus ()))
+	return;
     }
 
   type.monomorphize ();

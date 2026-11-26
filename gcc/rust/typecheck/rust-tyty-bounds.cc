@@ -398,6 +398,34 @@ TypeCheckBase::get_predicate_from_bound (
 
 namespace TyTy {
 
+static BaseType *
+instantiate_predicate_type (BaseType *type,
+			    SubstitutionArgumentMappings &mappings)
+{
+  auto copy = type->clone ();
+  // Non-generic ADTs have no slots for the substitution mapper to adjust.
+  if (copy->is<ADTType> () && !copy->as<ADTType> ()->has_substitutions ())
+    return copy;
+  return Resolver::SubstMapperInternal::Resolve (copy, mappings);
+}
+
+tl::optional<PredicateSet>
+PredicateSet::instantiate (SubstitutionArgumentMappings &mappings) const
+{
+  PredicateSet result;
+  for (const auto &predicate : predicates)
+    {
+      auto self = instantiate_predicate_type (predicate.self, mappings);
+      if (self->is<ErrorType> ())
+	return tl::nullopt;
+      auto bound = predicate.bound.instantiate (mappings);
+      if (bound.is_error ())
+	return tl::nullopt;
+      result.add (self, bound);
+    }
+  return result;
+}
+
 void
 PredicateSet::add (BaseType *self, const TypeBoundPredicate &bound)
 {
@@ -992,6 +1020,52 @@ TypeBoundPredicate::handle_substitions (
   // error_flag |= used_arguments.is_error ();
 
   return nullptr;
+}
+
+TypeBoundPredicate
+TypeBoundPredicate::instantiate (SubstitutionArgumentMappings &mappings) const
+{
+  if (is_error ())
+    return error ();
+
+  TypeBoundPredicate result (*this);
+  std::vector<SubstitutionArg> arguments;
+  for (size_t i = 0; i < used_arguments.size (); i++)
+    {
+      auto argument = used_arguments.get_mappings ().at (i).get_tyty ();
+      auto &slot = result.substitutions.at (i);
+      // Keep the implicit Self placeholder separate from the subject.
+      if (argument != nullptr)
+	{
+	  argument = instantiate_predicate_type (argument, mappings);
+	  if (argument->is<ErrorType> ())
+	    return error ();
+	  slot.get_param_ty ()->set_ty_ref (argument->get_ty_ref ());
+	}
+      arguments.emplace_back (&slot, argument);
+    }
+
+  auto substitute_values = [&] (std::map<std::string, BaseType *> &values) {
+    for (auto &value : values)
+      {
+	value.second = instantiate_predicate_type (value.second, mappings);
+	if (value.second->is<ErrorType> ())
+	  return false;
+      }
+    return true;
+  };
+
+  auto bindings = used_arguments.get_binding_args ();
+  auto constraints = used_arguments.get_constraint_args ();
+  if (!substitute_values (bindings) || !substitute_values (constraints))
+    return error ();
+
+  result.used_arguments = SubstitutionArgumentMappings (
+    arguments, bindings, used_arguments.get_regions (), mappings.get_locus (),
+    used_arguments.trait_item_mode (), used_arguments.is_error (), constraints);
+  result.error_flag |= result.used_arguments.is_error ();
+
+  return result;
 }
 
 bool

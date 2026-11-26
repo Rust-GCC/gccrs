@@ -142,6 +142,8 @@ public:
   BaseType *
   handle_substitions (SubstitutionArgumentMappings &mappings) override final;
 
+  TypeBoundPredicate instantiate (SubstitutionArgumentMappings &mappings) const;
+
   bool is_error () const;
 
   bool requires_generic_args () const;
@@ -204,6 +206,9 @@ public:
   void add (BaseType *self, const TypeBoundPredicate &bound);
 
   std::vector<TypeBoundPredicate *> specified_bounds_for (const BaseType *self);
+
+  tl::optional<PredicateSet>
+  instantiate (SubstitutionArgumentMappings &mappings) const;
 
   const std::vector<TraitPredicate> &get_trait_predicates () const
   {
