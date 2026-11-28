@@ -487,7 +487,7 @@ Parser<ManagedTokenSource>::parse_vis_item (AST::AttrVec outer_attrs)
   auto vis_res = parse_visibility ();
   if (!vis_res)
     return nullptr;
-  auto vis = vis_res.value ();
+  auto vis = std::move (vis_res.value ());
 
   // select VisItem to create depending on keyword
   const_TokenPtr t = lexer.peek_token ();
