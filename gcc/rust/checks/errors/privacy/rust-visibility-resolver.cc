@@ -82,7 +82,7 @@ VisibilityResolver::resolve_module_path (const HIR::SimplePath &restriction,
   rust_assert (hid.has_value ());
   auto ref = hid.value ();
 
-  auto crate
+  auto &crate
     = mappings.crate.get_ast_crate (mappings.crate.get_current_crate ());
 
   // we may be dealing with pub(crate)

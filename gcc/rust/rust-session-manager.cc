@@ -168,7 +168,7 @@ validate_crate_name (const std::string &crate_name, Error &error)
 }
 
 static bool
-has_attribute (AST::Crate crate, std::string attribute)
+has_attribute (AST::Crate &crate, std::string attribute)
 {
   auto &crate_attrs = crate.get_inner_attrs ();
   auto has_attr = [&attribute] (AST::Attribute &attr) {
