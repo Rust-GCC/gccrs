@@ -171,8 +171,17 @@ TypeCheckPattern::visit (HIR::TupleStructPattern &pattern)
       return;
     }
 
-  infered = pattern_ty;
-  TyTy::ADTType *adt = static_cast<TyTy::ADTType *> (infered);
+  infered = unify_site (pattern.get_mappings ().get_hirid (),
+			TyTy::TyWithLocation (parent),
+			TyTy::TyWithLocation (pattern_ty, pattern.get_locus ()),
+			pattern.get_locus ());
+  if (infered->get_kind () == TyTy::TypeKind::ERROR)
+    {
+      return;
+    }
+
+  TyTy::BaseType *resolved = infered->destructure ();
+  TyTy::ADTType *adt = static_cast<TyTy::ADTType *> (resolved);
 
   TyTy::VariantDef *variant = nullptr;
   if (adt->is_enum ())
