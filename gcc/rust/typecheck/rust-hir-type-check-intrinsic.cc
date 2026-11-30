@@ -169,6 +169,12 @@ const std::unordered_map<std::string, IntrinsicRules>
     {IValue::PREFETCH_WRITE_INSTRUCTION,
      {1, {IRT::ConstPtrFirstGeneric, IRT::I32}, IRT::Unit}},
 
+    // pub fn atomic_store<T: Copy>(dst: *mut T, val: T);
+    {IValue::ATOMIC_STORE,
+     {1, {IRT::MutPtrFirstGeneric, IRT::FirstGeneric}, IRT::Unit}},
+    // pub fn atomic_store_rel<T: Copy>(dst: *mut T, val: T);
+    {IValue::ATOMIC_STORE_REL,
+     {1, {IRT::MutPtrFirstGeneric, IRT::FirstGeneric}, IRT::Unit}},
     // pub unsafe fn atomic_store_seqcst<T: Copy>(_dst: *mut T, _val: T);
     {IValue::ATOMIC_STORE_SEQCST,
      {1, {IRT::MutPtrFirstGeneric, IRT::FirstGeneric}, IRT::Unit}},
@@ -181,6 +187,11 @@ const std::unordered_map<std::string, IntrinsicRules>
     // pub unsafe fn atomic_store_unordered<T: Copy>(_dst: *mut T, _val: T);
     {IValue::ATOMIC_STORE_UNORDERED,
      {1, {IRT::MutPtrFirstGeneric, IRT::FirstGeneric}, IRT::Unit}},
+    // pub fn atomic_load<T: Copy>(src: *const T) -> T;
+    {IValue::ATOMIC_LOAD, {1, {IRT::ConstPtrFirstGeneric}, IRT::FirstGeneric}},
+    // pub fn atomic_load_acq<T: Copy>(src: *const T) -> T;
+    {IValue::ATOMIC_LOAD_ACQ,
+     {1, {IRT::ConstPtrFirstGeneric}, IRT::FirstGeneric}},
     // pub unsafe fn atomic_load_seqcst<T: Copy>(_src: *const T) -> T;
     {IValue::ATOMIC_LOAD_SEQCST,
      {1, {IRT::ConstPtrFirstGeneric}, IRT::FirstGeneric}},
