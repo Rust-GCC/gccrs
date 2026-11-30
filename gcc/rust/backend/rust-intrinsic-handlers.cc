@@ -599,8 +599,11 @@ atomic_load (IntrinsicCtx &ctx, int ordering)
 
   auto load_call = Backend::call_expression (atomic_load, {src, memorder},
 					     nullptr, UNDEF_LOCATION);
+  // __atomic_load_N returns an unsigned integer, convert it back to T
+  auto return_type = TREE_TYPE (DECL_RESULT (ctx.fn));
   auto return_statement
-    = Backend::return_statement (ctx.fn, load_call, UNDEF_LOCATION);
+    = Backend::return_statement (ctx.fn, fold_convert (return_type, load_call),
+				 UNDEF_LOCATION);
 
   TREE_READONLY (load_call) = 0;
   TREE_SIDE_EFFECTS (load_call) = 1;
@@ -637,8 +640,13 @@ atomic_binary_op (IntrinsicCtx &ctx, const std::string &op_name, int ordering)
   TREE_READONLY (binary_op_call) = 0;
   TREE_SIDE_EFFECTS (binary_op_call) = 1;
 
+  // the __atomic_fetch_*_N builtins return an unsigned integer, convert it
+  // back to T
+  auto return_type = TREE_TYPE (DECL_RESULT (ctx.fn));
   auto return_statement
-    = Backend::return_statement (ctx.fn, binary_op_call, UNDEF_LOCATION);
+    = Backend::return_statement (ctx.fn,
+				 fold_convert (return_type, binary_op_call),
+				 UNDEF_LOCATION);
   ctx.add_statement (return_statement);
 }
 
