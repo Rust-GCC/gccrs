@@ -1209,11 +1209,6 @@ void
 CompileExpr::visit (HIR::BorrowExpr &expr)
 {
   tree main_expr = CompileExpr::Compile (expr.get_expr (), ctx);
-  if (RS_DST_FLAG_P (TREE_TYPE (main_expr)))
-    {
-      translated = main_expr;
-      return;
-    }
 
   // const expr needs these to be addressable temps otherwise it cant cope. We
   // get away with this during regular compilation because gcc middle end
@@ -1243,6 +1238,14 @@ CompileExpr::visit (HIR::BorrowExpr &expr)
       : tyty->is<TyTy::PointerType> ()
 	? tyty->as<TyTy::PointerType> ()->get_base ()->is_unsized ()
 	: false;
+
+  // Reborrowing an existing fat pointer (e.g. &*s where s: &str): the
+  // operand already is the fat pointer, so pass it straight through.
+  if (is_fat_ptr && RS_DST_FLAG_P (TREE_TYPE (main_expr)))
+    {
+      translated = main_expr;
+      return;
+    }
 
   if (is_fat_ptr)
     {

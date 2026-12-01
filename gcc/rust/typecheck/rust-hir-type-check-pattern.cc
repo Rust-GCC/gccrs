@@ -663,13 +663,23 @@ TypeCheckPattern::visit (HIR::TuplePattern &pattern)
 	  }
 
 	std::vector<TyTy::TyVar> pattern_elems;
+	bool saw_error = false;
 	for (size_t i = 0; i < nitems_to_resolve; i++)
 	  {
 	    auto &p = patterns[i];
 	    TyTy::BaseType *par_type = par.get_field (i);
 
 	    TyTy::BaseType *elem = TypeCheckPattern::Resolve (*p, par_type);
+	    if (elem->get_kind () == TyTy::TypeKind::ERROR)
+	      saw_error = true;
 	    pattern_elems.emplace_back (elem->get_ref ());
+	  }
+
+	if (saw_error)
+	  {
+	    infered
+	      = new TyTy::ErrorType (pattern.get_mappings ().get_hirid ());
+	    break;
 	  }
 	infered = new TyTy::TupleType (pattern.get_mappings ().get_hirid (),
 				       pattern.get_locus (), pattern_elems);
@@ -695,6 +705,7 @@ TypeCheckPattern::visit (HIR::TuplePattern &pattern)
 
 	// Resolve lower patterns
 	std::vector<TyTy::TyVar> pattern_elems;
+	bool saw_error = false;
 	size_t nlower_items_to_resolve
 	  = std::min (lower.size (), par.get_fields ().size ());
 	for (size_t i = 0; i < nlower_items_to_resolve; i++)
@@ -703,6 +714,8 @@ TypeCheckPattern::visit (HIR::TuplePattern &pattern)
 	    TyTy::BaseType *par_type = par.get_field (i);
 
 	    TyTy::BaseType *elem = TypeCheckPattern::Resolve (*p, par_type);
+	    if (elem->get_kind () == TyTy::TypeKind::ERROR)
+	      saw_error = true;
 	    pattern_elems.emplace_back (elem->get_ref ());
 	  }
 
@@ -728,9 +741,17 @@ TypeCheckPattern::visit (HIR::TuplePattern &pattern)
 	    TyTy::BaseType *par_type = par.get_field (rest_end + i);
 
 	    TyTy::BaseType *elem = TypeCheckPattern::Resolve (*p, par_type);
+	    if (elem->get_kind () == TyTy::TypeKind::ERROR)
+	      saw_error = true;
 	    pattern_elems.emplace_back (elem->get_ref ());
 	  }
 
+	if (saw_error)
+	  {
+	    infered
+	      = new TyTy::ErrorType (pattern.get_mappings ().get_hirid ());
+	    break;
+	  }
 	infered = new TyTy::TupleType (pattern.get_mappings ().get_hirid (),
 				       pattern.get_locus (), pattern_elems);
       }
@@ -815,6 +836,11 @@ TypeCheckPattern::visit (HIR::ReferencePattern &pattern)
   TyTy::BaseType *infered_base
     = TypeCheckPattern::Resolve (pattern.get_referenced_pattern (),
 				 ref_ty_ty.get_base ());
+  if (infered_base->get_kind () == TyTy::TypeKind::ERROR)
+    {
+      infered = new TyTy::ErrorType (pattern.get_mappings ().get_hirid ());
+      return;
+    }
   infered = new TyTy::ReferenceType (pattern.get_mappings ().get_hirid (),
 				     TyTy::TyVar (infered_base->get_ref ()),
 				     pattern.is_mut () ? Mutability::Mut
