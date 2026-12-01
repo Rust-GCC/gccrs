@@ -97,7 +97,7 @@ CompileDrop::build_current_scope_drop_cleanup ()
   std::vector<tree> drop_stmts;
 
   DropBuilder drop_builder (*ctx);
-  auto &drop_candidates = drop_builder.peek_block_drop_candidates ();
+  auto drop_candidates = drop_builder.peek_block_drop_candidates ();
 
   for (auto it = drop_candidates.rbegin (); it != drop_candidates.rend (); ++it)
     {
