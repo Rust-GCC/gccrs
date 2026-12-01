@@ -65,7 +65,8 @@ DropBuilder::drop_flag_assignment (HirId hirid, bool value, location_t locus)
 					locus);
 }
 
-std::vector<DropCandidate> &
+// Return a copy, compiling a drop fn can push blocks and reallocate the stack
+std::vector<DropCandidate>
 DropBuilder::peek_block_drop_candidates ()
 {
   rust_assert (!ctx.block_drop_candidates.empty ());
