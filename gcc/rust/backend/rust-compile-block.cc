@@ -31,7 +31,8 @@ is_control_flow_expr (HIR::Expr &expr)
   HIR::Expr::ExprType expr_type = expr.get_expression_type ();
 
   return expr_type == HIR::Expr::ExprType::Break
-	 || expr_type == HIR::Expr::ExprType::Continue;
+	 || expr_type == HIR::Expr::ExprType::Continue
+	 || expr_type == HIR::Expr::ExprType::Return;
 }
 
 CompileBlock::CompileBlock (Context *ctx, Bvariable *result)
