@@ -172,6 +172,18 @@ walk_type_to_constrain (std::set<HirId> &constrained_symbols, TyTy::BaseType &r)
     walk_types_to_constrain (constrained_symbols,
 			     r.get_subst_argument_mappings ());
 
+  if (auto *dyn = r.try_as<TyTy::DynamicObjectType> ())
+    {
+      for (const auto &bound : dyn->get_specified_bounds ())
+	{
+	  const auto &args = bound.get_substitution_arguments ();
+	  for (const auto &binding : args.get_binding_args ())
+	    walk_type_to_constrain (constrained_symbols, *binding.second);
+	  for (const auto &constraint : args.get_constraint_args ())
+	    walk_type_to_constrain (constrained_symbols, *constraint.second);
+	}
+    }
+
   // FIXME: constrain types mentioned by the owning item's predicates.
 }
 

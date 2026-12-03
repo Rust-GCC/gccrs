@@ -506,7 +506,10 @@ TypeCoercionRules::coerce_unsized_array_to_slice (TyTy::BaseType *a,
 tl::expected<TyTy::BaseType *, TypeCoercionRules::CoerceUnsizedError>
 TypeCoercionRules::coerce_unsized_dyn (TyTy::BaseType *a, TyTy::BaseType *b)
 {
-  // FIXME: validate the target trait-object predicates against the source.
+  auto *target_dyn = b->as<TyTy::DynamicObjectType> ();
+  bool bounds_compatible = target_dyn->bounds_compatible (*a, locus, false);
+  if (!bounds_compatible)
+    return tl::unexpected<CoerceUnsizedError> (CoerceUnsizedError::Unsafe);
 
   // return the unsize coercion
   TyTy::BaseType *result = b->clone ();

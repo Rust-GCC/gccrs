@@ -686,9 +686,9 @@ TypeCheckType::visit (HIR::TraitObjectType &type)
 			   "no effect");
 
   RustIdent ident{CanonicalPath::create_empty (), type.get_locus ()};
-  // FIXME: retain the resolved predicates as structural trait-object metadata.
   translated
-    = new TyTy::DynamicObjectType (type.get_mappings ().get_hirid (), ident);
+    = new TyTy::DynamicObjectType (type.get_mappings ().get_hirid (), ident,
+				   std::move (specified_bounds));
 }
 
 void

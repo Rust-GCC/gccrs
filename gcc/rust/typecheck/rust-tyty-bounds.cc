@@ -46,6 +46,15 @@ TypeBoundsProbe::is_bound_satisfied_for_type (TyTy::BaseType *receiver,
 					      TraitReference *ref)
 {
   // FIXME: consult item predicates before probing impls.
+  if (auto *dyn = receiver->try_as<TyTy::DynamicObjectType> ())
+    {
+      for (auto &bound : dyn->get_specified_bounds ())
+	{
+	  const TraitReference *b = bound.get ();
+	  if (b->is_equal (*ref))
+	    return true;
+	}
+    }
 
   std::vector<std::pair<TraitReference *, HIR::ImplBlock *>> bounds
     = Probe (receiver, ref->get_hir_trait_ref ());

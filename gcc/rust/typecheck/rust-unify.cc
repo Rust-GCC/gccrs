@@ -221,7 +221,45 @@ UnifyRules::go ()
   rust_debug ("unify::go ltype={%s} rtype={%s}", ltype->debug_str ().c_str (),
 	      rtype->debug_str ().c_str ());
 
-  // FIXME: when check_bounds_flag is set, check the relevant item predicates.
+  if (check_bounds_flag)
+    {
+      bool ltype_is_placeholder
+	= ltype->get_kind () == TyTy::TypeKind::PLACEHOLDER;
+      bool rtype_is_placeholder
+	= rtype->get_kind () == TyTy::TypeKind::PLACEHOLDER;
+      bool types_equal = ltype->is_equal (*rtype);
+      bool should_check_bounds
+	= !types_equal && !(ltype_is_placeholder || rtype_is_placeholder);
+      // FIXME: check the relevant item predicates; only trait objects carry
+      // bounds on the type itself.
+      if (should_check_bounds)
+	{
+	  auto *ldyn = ltype->try_as<TyTy::DynamicObjectType> ();
+	  auto *rdyn = rtype->try_as<TyTy::DynamicObjectType> ();
+	  bool ldyn_has_bounds
+	    = ldyn != nullptr && !ldyn->get_specified_bounds ().empty ();
+	  bool rdyn_has_bounds
+	    = rdyn != nullptr && !rdyn->get_specified_bounds ().empty ();
+	  if (ldyn_has_bounds)
+	    {
+	      if (!ldyn->bounds_compatible (*rtype, locus, emit_error))
+		{
+		  // already emitted an error
+		  emit_error = false;
+		  return unify_error_type_node ();
+		}
+	    }
+	  else if (rdyn_has_bounds)
+	    {
+	      if (!rdyn->bounds_compatible (*ltype, locus, emit_error))
+		{
+		  // already emitted an error
+		  emit_error = false;
+		  return unify_error_type_node ();
+		}
+	    }
+	}
+    }
   if (infer_flag)
     {
       // an impl parameter can infer to Split<T, P> without requiring T and P to
@@ -2034,7 +2072,18 @@ UnifyRules::expect_dyn (TyTy::DynamicObjectType *ltype, TyTy::BaseType *rtype)
 
     case TyTy::DYNAMIC:
       {
-	// FIXME: check structural trait-object predicates for compatibility.
+	TyTy::DynamicObjectType &type
+	  = *static_cast<TyTy::DynamicObjectType *> (rtype);
+	if (ltype->get_specified_bounds ().size ()
+	    != type.get_specified_bounds ().size ())
+	  {
+	    return unify_error_type_node ();
+	  }
+
+	if (!ltype->bounds_compatible (type, locus, true))
+	  {
+	    return unify_error_type_node ();
+	  }
 
 	return ltype;
       }

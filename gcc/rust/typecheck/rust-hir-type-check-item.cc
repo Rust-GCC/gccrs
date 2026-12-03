@@ -1142,8 +1142,10 @@ TypeCheckItem::resolve_trait (HIR::Trait &trait, bool resolve_bodies)
     trait_ref->resolve_default_function_bodies ();
 
   RustIdent ident{CanonicalPath::create_empty (), trait.get_locus ()};
-  // FIXME: retain the trait predicate as structural trait-object metadata.
-  return new TyTy::DynamicObjectType (trait.get_mappings ().get_hirid (), ident);
+  return new TyTy::DynamicObjectType (
+    trait.get_mappings ().get_hirid (), ident,
+    {TyTy::TypeBoundPredicate (*trait_ref, BoundPolarity::RegularBound,
+			       trait.get_locus ())});
 }
 
 void

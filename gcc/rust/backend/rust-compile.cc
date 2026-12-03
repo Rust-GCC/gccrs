@@ -319,9 +319,11 @@ HIRCompileBase::compute_address_for_trait_item (
       if (!receiver_matches)
 	continue;
 
-      // FIXME: match the impl's trait predicate against the required trait,
-      // including supertraits, without reading assumptions from its Self type.
-      bool impl_satisfies_predicate = false;
+      // This impl must be for the object's trait or one of its supertraits
+      const Resolver::TraitReference *impl_trait = item.first;
+      const Resolver::TraitReference *object_trait = predicate->get ();
+      bool impl_satisfies_predicate
+	= object_trait->satisfies_bound (*impl_trait);
       if (!impl_satisfies_predicate)
 	continue;
 

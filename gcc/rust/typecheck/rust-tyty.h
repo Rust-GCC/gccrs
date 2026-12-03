@@ -1660,10 +1660,15 @@ public:
   static constexpr auto KIND = TypeKind::DYNAMIC;
 
   DynamicObjectType (HirId ref, RustIdent ident,
+		     std::vector<TypeBoundPredicate> specified_bounds,
 		     std::set<HirId> refs = std::set<HirId> ());
 
   DynamicObjectType (HirId ref, HirId ty_ref, RustIdent ident,
+		     std::vector<TypeBoundPredicate> specified_bounds,
 		     std::set<HirId> refs = std::set<HirId> ());
+
+  std::vector<TypeBoundPredicate> &get_specified_bounds ();
+  const std::vector<TypeBoundPredicate> &get_specified_bounds () const;
 
   void accept_vis (TyVisitor &vis) override;
   void accept_vis (TyConstVisitor &vis) const override;
@@ -1681,7 +1686,12 @@ public:
     std::pair<const Resolver::TraitItemReference *, const TypeBoundPredicate *>>
   get_object_items () const;
 
+  bool bounds_compatible (BaseType &other, location_t locus, bool emit_error);
+
   virtual bool is_unsized () const override { return true; }
+
+private:
+  std::vector<TypeBoundPredicate> specified_bounds;
 };
 
 class ReferenceType : public BaseType

@@ -285,8 +285,33 @@ BaseType::unsize_to (const BaseType *target) const
   if (this->get_kind () == TyTy::TypeKind::DYNAMIC
       && target->get_kind () == TyTy::TypeKind::DYNAMIC)
     {
-      // FIXME: compare structural trait-object predicates for unsizing.
-      return false;
+      const auto *source_dyn = this->as<const TyTy::DynamicObjectType> ();
+      const auto *target_dyn = target->as<const TyTy::DynamicObjectType> ();
+
+      const auto &source_bounds = source_dyn->get_specified_bounds ();
+      const auto &target_bounds = target_dyn->get_specified_bounds ();
+
+      if (source_bounds.empty () || target_bounds.empty ())
+	return false;
+
+      if (source_bounds.at (0).get_id () != target_bounds.at (0).get_id ())
+	return false;
+
+      for (const auto &t_bound : target_bounds)
+	{
+	  bool found = false;
+	  for (const auto &s_bound : source_bounds)
+	    {
+	      if (s_bound.get_id () == t_bound.get_id ())
+		{
+		  found = true;
+		  break;
+		}
+	    }
+	  if (!found)
+	    return false;
+	}
+      return true;
     }
 
   // `T` -> `Trait`
@@ -350,7 +375,15 @@ BaseType::satisfies_bound (const TypeBoundPredicate &predicate, bool emit_error)
     }
 
   const Resolver::TraitReference *query = predicate.get ();
-  // FIXME: consult item predicates before probing impls.
+  if (auto *dyn = try_as<const DynamicObjectType> ())
+    {
+      for (const auto &bound : dyn->get_specified_bounds ())
+	{
+	  const Resolver::TraitReference *item = bound.get ();
+	  if (item->satisfies_bound (*query))
+	    return true;
+	}
+    }
 
   if (destructure ()->is<InferType> ())
     return true;
@@ -4699,15 +4732,31 @@ ProjectionType::handle_substitions (
 
 // DynObjectType
 
-DynamicObjectType::DynamicObjectType (HirId ref, RustIdent ident,
-				    std::set<HirId> refs)
-  : BaseType (ref, ref, KIND, ident, refs)
+DynamicObjectType::DynamicObjectType (
+  HirId ref, RustIdent ident, std::vector<TypeBoundPredicate> specified_bounds,
+  std::set<HirId> refs)
+  : BaseType (ref, ref, KIND, ident, refs),
+    specified_bounds (std::move (specified_bounds))
 {}
 
-DynamicObjectType::DynamicObjectType (HirId ref, HirId ty_ref, RustIdent ident,
-				    std::set<HirId> refs)
-  : BaseType (ref, ty_ref, KIND, ident, refs)
+DynamicObjectType::DynamicObjectType (
+  HirId ref, HirId ty_ref, RustIdent ident,
+  std::vector<TypeBoundPredicate> specified_bounds, std::set<HirId> refs)
+  : BaseType (ref, ty_ref, KIND, ident, refs),
+    specified_bounds (std::move (specified_bounds))
 {}
+
+std::vector<TypeBoundPredicate> &
+DynamicObjectType::get_specified_bounds ()
+{
+  return specified_bounds;
+}
+
+const std::vector<TypeBoundPredicate> &
+DynamicObjectType::get_specified_bounds () const
+{
+  return specified_bounds;
+}
 
 void
 DynamicObjectType::accept_vis (TyVisitor &vis)
@@ -4724,21 +4773,32 @@ DynamicObjectType::accept_vis (TyConstVisitor &vis) const
 std::string
 DynamicObjectType::as_string () const
 {
-  return get_name ();
+  std::string buf;
+  for (size_t i = 0; i < specified_bounds.size (); i++)
+    {
+      bool has_next = (i + 1) < specified_bounds.size ();
+      buf += specified_bounds.at (i).as_string () + (has_next ? " + " : "");
+    }
+  return "dyn [" + buf + "]";
 }
 
 BaseType *
 DynamicObjectType::clone () const
 {
   return new DynamicObjectType (get_ref (), get_ty_ref (), ident,
-				get_combined_refs ());
+				specified_bounds, get_combined_refs ());
 }
 
 std::string
 DynamicObjectType::get_name () const
 {
-  // FIXME: format structural trait-object predicates.
-  return "dyn";
+  std::string buf;
+  for (size_t i = 0; i < specified_bounds.size (); i++)
+    {
+      bool has_next = (i + 1) < specified_bounds.size ();
+      buf += specified_bounds.at (i).as_name () + (has_next ? " + " : "");
+    }
+  return "dyn [" + buf + "]";
 }
 
 bool
@@ -4747,7 +4807,24 @@ DynamicObjectType::is_equal (const BaseType &other) const
   if (get_kind () != other.get_kind ())
     return false;
 
-  // FIXME: compare structural trait-object predicates.
+  const auto &other_bounds
+    = other.as<const DynamicObjectType> ()->get_specified_bounds ();
+  if (specified_bounds.size () != other_bounds.size ())
+    return false;
+
+  for (const auto &pred : specified_bounds)
+    {
+      bool found = false;
+      for (const auto &opred : other_bounds)
+	{
+	  found = pred.is_equal (opred);
+	  if (found)
+	    break;
+	}
+
+      if (!found)
+	return false;
+    }
 
   return true;
 }
@@ -4756,8 +4833,63 @@ const std::vector<
   std::pair<const Resolver::TraitItemReference *, const TypeBoundPredicate *>>
 DynamicObjectType::get_object_items () const
 {
-  // FIXME: enumerate object-safe items from structural trait-object predicates.
-  return {};
+  std::vector<
+    std::pair<const Resolver::TraitItemReference *, const TypeBoundPredicate *>>
+    items;
+  for (const TypeBoundPredicate &bound : specified_bounds)
+    {
+      const Resolver::TraitReference *trait = bound.get ();
+      std::vector<const Resolver::TraitItemReference *> trait_items;
+      trait->get_trait_items_and_supers (trait_items);
+
+      for (auto &item : trait_items)
+	{
+	  if (item->get_trait_item_type ()
+		== Resolver::TraitItemReference::TraitItemType::FN
+	      && item->is_object_safe ())
+	    items.emplace_back (item, &bound);
+	}
+    }
+  return items;
+}
+
+bool
+DynamicObjectType::bounds_compatible (BaseType &other, location_t locus,
+				      bool emit_error)
+{
+  std::vector<std::reference_wrapper<const TypeBoundPredicate>>
+    unsatisfied_bounds;
+  for (auto &bound : specified_bounds)
+    {
+      if (!other.satisfies_bound (bound, emit_error))
+	unsatisfied_bounds.push_back (bound);
+    }
+
+  // lets emit a single error for this
+  if (unsatisfied_bounds.size () > 0)
+    {
+      rich_location r (line_table, locus);
+      std::string missing_preds;
+      for (size_t i = 0; i < unsatisfied_bounds.size (); i++)
+	{
+	  const TypeBoundPredicate &pred = unsatisfied_bounds.at (i);
+	  r.add_range (pred.get_locus ());
+	  missing_preds += pred.get_name ();
+
+	  bool have_next = (i + 1) < unsatisfied_bounds.size ();
+	  if (have_next)
+	    missing_preds += ", ";
+	}
+
+      if (emit_error)
+	{
+	  rust_error_at (r, ErrorCode::E0277,
+			 "bounds not satisfied for %s %qs is not satisfied",
+			 other.get_name ().c_str (), missing_preds.c_str ());
+	}
+    }
+
+  return unsatisfied_bounds.size () == 0;
 }
 
 WARN_UNUSED_RESULT tl::optional<BaseType *>
