@@ -2042,9 +2042,6 @@ TypeCheckExpr::visit (HIR::ClosureExpr &expr)
     for (auto cap : opt_cap.value ())
       captures.insert (cap);
 
-  infered = new TyTy::ClosureType (ref, id, ident, closure_args, result_type,
-				   subst_refs, captures);
-
   // FIXME
   // all closures automatically inherit the appropriate fn trait. Lets just
   // assume FnOnce for now. I think this is based on the return type of the
@@ -2085,7 +2082,8 @@ TypeCheckExpr::visit (HIR::ClosureExpr &expr)
   // apply the arguments
   predicate.apply_generic_arguments (&args, false, false);
 
-  // FIXME: retain closure call-trait metadata without type-owned bounds.
+  infered = new TyTy::ClosureType (ref, id, ident, closure_args, result_type,
+				   subst_refs, captures, {predicate});
 }
 
 bool
@@ -2320,13 +2318,77 @@ TypeCheckExpr::resolve_operator_overload (
   return true;
 }
 
+// FIXME
+// the logic to map the FnTrait to their respective call trait-item is
+// duplicated over in the backend/rust-compile-expr.cc
+static std::string
+fn_trait_call_method_name (const TyTy::TypeBoundPredicate &bound)
+{
+  bool found_fn = bound.get_name ().compare ("Fn") == 0;
+  bool found_fn_mut = bound.get_name ().compare ("FnMut") == 0;
+  bool found_fn_once = bound.get_name ().compare ("FnOnce") == 0;
+
+  if (found_fn)
+    return "call";
+  else if (found_fn_mut)
+    return "call_mut";
+  else if (found_fn_once)
+    return "call_once";
+
+  return "";
+}
+
+static std::vector<TyTy::TypeBoundPredicate>
+fn_trait_call_candidate_bounds (TypeCheckContext *context,
+				const TyTy::BaseType &receiver)
+{
+  std::vector<TyTy::TypeBoundPredicate> bounds;
+  if (auto *bounded = receiver.try_as<const TyTy::SpecifiedBounds> ())
+    bounds = bounded->get_specified_bounds ();
+
+  auto current_predicates = context->get_current_predicates ();
+  if (current_predicates.has_value ())
+    {
+      for (TyTy::TypeBoundPredicate *predicate :
+	   current_predicates.value ()->specified_bounds_for (&receiver))
+	bounds.push_back (*predicate);
+    }
+
+  return bounds;
+}
+
 HIR::PathIdentSegment
 TypeCheckExpr::resolve_possible_fn_trait_call_method_name (
   const TyTy::BaseType &receiver,
   TyTy::TypeBoundPredicate *associated_predicate)
 {
-  // FIXME: find Fn/FnMut/FnOnce in item predicates for the receiver and its
-  // reference target; handle closure call-trait metadata separately.
+  for (const auto &bound : fn_trait_call_candidate_bounds (context, receiver))
+    {
+      std::string method_name = fn_trait_call_method_name (bound);
+      if (!method_name.empty ())
+	{
+	  *associated_predicate = bound;
+	  return HIR::PathIdentSegment (method_name);
+	}
+    }
+
+  if (receiver.is<TyTy::ReferenceType> ())
+    {
+      const auto &ref = static_cast<const TyTy::ReferenceType &> (receiver);
+      const auto &underlying = *ref.get_base ();
+      for (const auto &bound :
+	   fn_trait_call_candidate_bounds (context, underlying))
+	{
+	  std::string method_name = fn_trait_call_method_name (bound);
+	  if (!method_name.empty ())
+	    {
+	      *associated_predicate = bound;
+	      return HIR::PathIdentSegment (method_name);
+	    }
+	}
+    }
+
+  // nothing
   *associated_predicate = TyTy::TypeBoundPredicate::error ();
   return HIR::PathIdentSegment ("");
 }

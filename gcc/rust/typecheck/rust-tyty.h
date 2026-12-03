@@ -1315,7 +1315,9 @@ private:
   Unsafety unsafety;
 };
 
-class ClosureType : public CallableTypeInterface, public SubstitutionRef
+class ClosureType : public CallableTypeInterface,
+		    public SubstitutionRef,
+		    public SpecifiedBounds
 {
 public:
   static constexpr auto KIND = TypeKind::CLOSURE;
@@ -1324,13 +1326,14 @@ public:
 	       TyVar result_type,
 	       std::vector<SubstitutionParamMapping> subst_refs,
 	       std::set<NodeId> captures,
+	       std::vector<TypeBoundPredicate> specified_bounds,
 	       std::set<HirId> refs = std::set<HirId> ())
     : CallableTypeInterface (ref, ref, TypeKind::CLOSURE, ident, refs),
       SubstitutionRef (id, std::move (subst_refs),
 		       SubstitutionArgumentMappings::error (),
 		       {}), // TODO: check region constraints
-      parameters (parameters), result_type (std::move (result_type)), id (id),
-      captures (captures)
+      SpecifiedBounds (std::move (specified_bounds)), parameters (parameters),
+      result_type (std::move (result_type)), id (id), captures (captures)
   {
     LocalDefId local_def_id = id.localDefId;
     rust_assert (local_def_id != UNKNOWN_LOCAL_DEFID);
@@ -1340,12 +1343,13 @@ public:
 	       TupleType *parameters, TyVar result_type,
 	       std::vector<SubstitutionParamMapping> subst_refs,
 	       std::set<NodeId> captures,
+	       std::vector<TypeBoundPredicate> specified_bounds,
 	       std::set<HirId> refs = std::set<HirId> ())
     : CallableTypeInterface (ref, ty_ref, TypeKind::CLOSURE, ident, refs),
       SubstitutionRef (id, std::move (subst_refs),
 		       SubstitutionArgumentMappings::error (), {}), // TODO
-      parameters (parameters), result_type (std::move (result_type)), id (id),
-      captures (captures)
+      SpecifiedBounds (std::move (specified_bounds)), parameters (parameters),
+      result_type (std::move (result_type)), id (id), captures (captures)
   {
     LocalDefId local_def_id = id.localDefId;
     rust_assert (local_def_id != UNKNOWN_LOCAL_DEFID);
@@ -2027,7 +2031,7 @@ WARN_UNUSED_RESULT inline bool
 BaseType::is<SpecifiedBounds> () const
 {
   auto kind = this->get_kind ();
-  return kind == DYNAMIC || kind == OPAQUE;
+  return kind == DYNAMIC || kind == OPAQUE || kind == CLOSURE;
 }
 
 template <>
@@ -2048,6 +2052,8 @@ BaseType::as<SpecifiedBounds> ()
       return static_cast<DynamicObjectType *> (this);
     case OPAQUE:
       return static_cast<OpaqueType *> (this);
+    case CLOSURE:
+      return static_cast<ClosureType *> (this);
     default:
       rust_unreachable ();
     }
@@ -2064,6 +2070,8 @@ BaseType::as<const SpecifiedBounds> () const
       return static_cast<const DynamicObjectType *> (this);
     case OPAQUE:
       return static_cast<const OpaqueType *> (this);
+    case CLOSURE:
+      return static_cast<const ClosureType *> (this);
     default:
       rust_unreachable ();
     }
