@@ -839,9 +839,9 @@ TypeCheckType::visit (HIR::ImplTraitType &type)
 	specified_bounds.push_back (std::move (predicate));
     }
 
-  // FIXME: retain the resolved predicates on the opaque type's owning item.
   translated = new TyTy::OpaqueType (type.get_locus (),
-				     type.get_mappings ().get_hirid ());
+				     type.get_mappings ().get_hirid (),
+				     std::move (specified_bounds));
 }
 
 TyTy::ParamType *

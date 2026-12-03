@@ -46,9 +46,9 @@ TypeBoundsProbe::is_bound_satisfied_for_type (TyTy::BaseType *receiver,
 					      TraitReference *ref)
 {
   // FIXME: consult item predicates before probing impls.
-  if (auto *dyn = receiver->try_as<TyTy::DynamicObjectType> ())
+  if (auto *bounded = receiver->try_as<TyTy::SpecifiedBounds> ())
     {
-      for (auto &bound : dyn->get_specified_bounds ())
+      for (auto &bound : bounded->get_specified_bounds ())
 	{
 	  const TraitReference *b = bound.get ();
 	  if (b->is_equal (*ref))

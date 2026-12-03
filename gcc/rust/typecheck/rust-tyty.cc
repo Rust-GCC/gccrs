@@ -375,9 +375,9 @@ BaseType::satisfies_bound (const TypeBoundPredicate &predicate, bool emit_error)
     }
 
   const Resolver::TraitReference *query = predicate.get ();
-  if (auto *dyn = try_as<const DynamicObjectType> ())
+  if (const auto *bounded = try_as<SpecifiedBounds> ())
     {
-      for (const auto &bound : dyn->get_specified_bounds ())
+      for (const auto &bound : bounded->get_specified_bounds ())
 	{
 	  const Resolver::TraitReference *item = bound.get ();
 	  if (item->satisfies_bound (*query))
@@ -4229,22 +4229,132 @@ ConstErrorType::is_equal (const BaseType &other) const
   return other_const->const_kind () == BaseConstType::ConstKind::Error;
 }
 
+// SpecifiedBounds
+
+SpecifiedBounds::SpecifiedBounds (
+  std::vector<TypeBoundPredicate> specified_bounds)
+  : specified_bounds (std::move (specified_bounds))
+{}
+
+std::vector<TypeBoundPredicate> &
+SpecifiedBounds::get_specified_bounds ()
+{
+  return specified_bounds;
+}
+
+const std::vector<TypeBoundPredicate> &
+SpecifiedBounds::get_specified_bounds () const
+{
+  return specified_bounds;
+}
+
+std::string
+SpecifiedBounds::specified_bounds_as_string () const
+{
+  std::string buf;
+  for (size_t i = 0; i < specified_bounds.size (); i++)
+    {
+      bool has_next = (i + 1) < specified_bounds.size ();
+      buf += specified_bounds.at (i).as_string () + (has_next ? " + " : "");
+    }
+  return buf;
+}
+
+std::string
+SpecifiedBounds::specified_bounds_as_name () const
+{
+  std::string buf;
+  for (size_t i = 0; i < specified_bounds.size (); i++)
+    {
+      bool has_next = (i + 1) < specified_bounds.size ();
+      buf += specified_bounds.at (i).as_name () + (has_next ? " + " : "");
+    }
+  return buf;
+}
+
+bool
+SpecifiedBounds::specified_bounds_equal (const SpecifiedBounds &other) const
+{
+  const auto &other_bounds = other.get_specified_bounds ();
+  if (specified_bounds.size () != other_bounds.size ())
+    return false;
+
+  for (const auto &pred : specified_bounds)
+    {
+      bool found = false;
+      for (const auto &opred : other_bounds)
+	{
+	  found = pred.is_equal (opred);
+	  if (found)
+	    break;
+	}
+
+      if (!found)
+	return false;
+    }
+
+  return true;
+}
+
+bool
+SpecifiedBounds::bounds_compatible (BaseType &other, location_t locus,
+				    bool emit_error)
+{
+  std::vector<std::reference_wrapper<const TypeBoundPredicate>>
+    unsatisfied_bounds;
+  for (auto &bound : specified_bounds)
+    {
+      if (!other.satisfies_bound (bound, emit_error))
+	unsatisfied_bounds.push_back (bound);
+    }
+
+  // lets emit a single error for this
+  if (unsatisfied_bounds.size () > 0)
+    {
+      rich_location r (line_table, locus);
+      std::string missing_preds;
+      for (size_t i = 0; i < unsatisfied_bounds.size (); i++)
+	{
+	  const TypeBoundPredicate &pred = unsatisfied_bounds.at (i);
+	  r.add_range (pred.get_locus ());
+	  missing_preds += pred.get_name ();
+
+	  bool have_next = (i + 1) < unsatisfied_bounds.size ();
+	  if (have_next)
+	    missing_preds += ", ";
+	}
+
+      if (emit_error)
+	{
+	  rust_error_at (r, ErrorCode::E0277,
+			 "bounds not satisfied for %s %qs is not satisfied",
+			 other.get_name ().c_str (), missing_preds.c_str ());
+	}
+    }
+
+  return unsatisfied_bounds.size () == 0;
+}
+
 // OpaqueType
 
 OpaqueType::OpaqueType (location_t locus, HirId ref,
+			std::vector<TypeBoundPredicate> specified_bounds,
 			std::set<HirId> refs)
   : BaseType (ref, ref, KIND,
 	      {Resolver::CanonicalPath::new_seg (UNKNOWN_NODEID, "impl"),
 	       locus},
-	      refs)
+	      refs),
+    SpecifiedBounds (std::move (specified_bounds))
 {}
 
 OpaqueType::OpaqueType (location_t locus, HirId ref, HirId ty_ref,
+			std::vector<TypeBoundPredicate> specified_bounds,
 			std::set<HirId> refs)
   : BaseType (ref, ty_ref, KIND,
 	      {Resolver::CanonicalPath::new_seg (UNKNOWN_NODEID, "impl"),
 	       locus},
-	      refs)
+	      refs),
+    SpecifiedBounds (std::move (specified_bounds))
 {}
 
 bool
@@ -4274,15 +4384,14 @@ OpaqueType::as_string () const
 std::string
 OpaqueType::get_name () const
 {
-  // FIXME: format the declared opaque-type predicates.
-  return "impl";
+  return "impl " + specified_bounds_as_name ();
 }
 
 BaseType *
 OpaqueType::clone () const
 {
   return new OpaqueType (ident.locus, get_ref (), get_ty_ref (),
-			 get_combined_refs ());
+			 specified_bounds, get_combined_refs ());
 }
 
 BaseType *
@@ -4295,13 +4404,11 @@ OpaqueType::resolve () const
 bool
 OpaqueType::is_equal (const BaseType &other) const
 {
-  auto other2 = static_cast<const OpaqueType &> (other);
+  const auto &other2 = static_cast<const OpaqueType &> (other);
   if (can_resolve () != other2.can_resolve ())
     return false;
 
-  // FIXME: compare the declared opaque-type predicates.
-
-  return true;
+  return specified_bounds_equal (other2);
 }
 
 // StrType
@@ -4736,27 +4843,15 @@ DynamicObjectType::DynamicObjectType (
   HirId ref, RustIdent ident, std::vector<TypeBoundPredicate> specified_bounds,
   std::set<HirId> refs)
   : BaseType (ref, ref, KIND, ident, refs),
-    specified_bounds (std::move (specified_bounds))
+    SpecifiedBounds (std::move (specified_bounds))
 {}
 
 DynamicObjectType::DynamicObjectType (
   HirId ref, HirId ty_ref, RustIdent ident,
   std::vector<TypeBoundPredicate> specified_bounds, std::set<HirId> refs)
   : BaseType (ref, ty_ref, KIND, ident, refs),
-    specified_bounds (std::move (specified_bounds))
+    SpecifiedBounds (std::move (specified_bounds))
 {}
-
-std::vector<TypeBoundPredicate> &
-DynamicObjectType::get_specified_bounds ()
-{
-  return specified_bounds;
-}
-
-const std::vector<TypeBoundPredicate> &
-DynamicObjectType::get_specified_bounds () const
-{
-  return specified_bounds;
-}
 
 void
 DynamicObjectType::accept_vis (TyVisitor &vis)
@@ -4773,13 +4868,7 @@ DynamicObjectType::accept_vis (TyConstVisitor &vis) const
 std::string
 DynamicObjectType::as_string () const
 {
-  std::string buf;
-  for (size_t i = 0; i < specified_bounds.size (); i++)
-    {
-      bool has_next = (i + 1) < specified_bounds.size ();
-      buf += specified_bounds.at (i).as_string () + (has_next ? " + " : "");
-    }
-  return "dyn [" + buf + "]";
+  return "dyn [" + specified_bounds_as_string () + "]";
 }
 
 BaseType *
@@ -4792,13 +4881,7 @@ DynamicObjectType::clone () const
 std::string
 DynamicObjectType::get_name () const
 {
-  std::string buf;
-  for (size_t i = 0; i < specified_bounds.size (); i++)
-    {
-      bool has_next = (i + 1) < specified_bounds.size ();
-      buf += specified_bounds.at (i).as_name () + (has_next ? " + " : "");
-    }
-  return "dyn [" + buf + "]";
+  return "dyn [" + specified_bounds_as_name () + "]";
 }
 
 bool
@@ -4807,26 +4890,7 @@ DynamicObjectType::is_equal (const BaseType &other) const
   if (get_kind () != other.get_kind ())
     return false;
 
-  const auto &other_bounds
-    = other.as<const DynamicObjectType> ()->get_specified_bounds ();
-  if (specified_bounds.size () != other_bounds.size ())
-    return false;
-
-  for (const auto &pred : specified_bounds)
-    {
-      bool found = false;
-      for (const auto &opred : other_bounds)
-	{
-	  found = pred.is_equal (opred);
-	  if (found)
-	    break;
-	}
-
-      if (!found)
-	return false;
-    }
-
-  return true;
+  return specified_bounds_equal (*other.as<const DynamicObjectType> ());
 }
 
 const std::vector<
@@ -4851,45 +4915,6 @@ DynamicObjectType::get_object_items () const
 	}
     }
   return items;
-}
-
-bool
-DynamicObjectType::bounds_compatible (BaseType &other, location_t locus,
-				      bool emit_error)
-{
-  std::vector<std::reference_wrapper<const TypeBoundPredicate>>
-    unsatisfied_bounds;
-  for (auto &bound : specified_bounds)
-    {
-      if (!other.satisfies_bound (bound, emit_error))
-	unsatisfied_bounds.push_back (bound);
-    }
-
-  // lets emit a single error for this
-  if (unsatisfied_bounds.size () > 0)
-    {
-      rich_location r (line_table, locus);
-      std::string missing_preds;
-      for (size_t i = 0; i < unsatisfied_bounds.size (); i++)
-	{
-	  const TypeBoundPredicate &pred = unsatisfied_bounds.at (i);
-	  r.add_range (pred.get_locus ());
-	  missing_preds += pred.get_name ();
-
-	  bool have_next = (i + 1) < unsatisfied_bounds.size ();
-	  if (have_next)
-	    missing_preds += ", ";
-	}
-
-      if (emit_error)
-	{
-	  rust_error_at (r, ErrorCode::E0277,
-			 "bounds not satisfied for %s %qs is not satisfied",
-			 other.get_name ().c_str (), missing_preds.c_str ());
-	}
-    }
-
-  return unsatisfied_bounds.size () == 0;
 }
 
 WARN_UNUSED_RESULT tl::optional<BaseType *>

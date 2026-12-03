@@ -717,15 +717,39 @@ public:
   const BaseConstType *as_const_type () const override { return this; }
 };
 
-class OpaqueType : public BaseType
+class SpecifiedBounds
+{
+public:
+  virtual ~SpecifiedBounds () {}
+
+  std::vector<TypeBoundPredicate> &get_specified_bounds ();
+  const std::vector<TypeBoundPredicate> &get_specified_bounds () const;
+
+  bool bounds_compatible (BaseType &other, location_t locus, bool emit_error);
+
+protected:
+  SpecifiedBounds (std::vector<TypeBoundPredicate> specified_bounds);
+
+  std::string specified_bounds_as_string () const;
+
+  std::string specified_bounds_as_name () const;
+
+  bool specified_bounds_equal (const SpecifiedBounds &other) const;
+
+  std::vector<TypeBoundPredicate> specified_bounds;
+};
+
+class OpaqueType : public BaseType, public SpecifiedBounds
 {
 public:
   static constexpr auto KIND = TypeKind::OPAQUE;
 
   OpaqueType (location_t locus, HirId ref,
+	      std::vector<TypeBoundPredicate> specified_bounds,
 	      std::set<HirId> refs = std::set<HirId> ());
 
   OpaqueType (location_t locus, HirId ref, HirId ty_ref,
+	      std::vector<TypeBoundPredicate> specified_bounds,
 	      std::set<HirId> refs = std::set<HirId> ());
 
   void accept_vis (TyVisitor &vis) override;
@@ -1654,7 +1678,7 @@ public:
   virtual bool is_unsized () const override { return true; }
 };
 
-class DynamicObjectType : public BaseType
+class DynamicObjectType : public BaseType, public SpecifiedBounds
 {
 public:
   static constexpr auto KIND = TypeKind::DYNAMIC;
@@ -1666,9 +1690,6 @@ public:
   DynamicObjectType (HirId ref, HirId ty_ref, RustIdent ident,
 		     std::vector<TypeBoundPredicate> specified_bounds,
 		     std::set<HirId> refs = std::set<HirId> ());
-
-  std::vector<TypeBoundPredicate> &get_specified_bounds ();
-  const std::vector<TypeBoundPredicate> &get_specified_bounds () const;
 
   void accept_vis (TyVisitor &vis) override;
   void accept_vis (TyConstVisitor &vis) const override;
@@ -1686,12 +1707,7 @@ public:
     std::pair<const Resolver::TraitItemReference *, const TypeBoundPredicate *>>
   get_object_items () const;
 
-  bool bounds_compatible (BaseType &other, location_t locus, bool emit_error);
-
   virtual bool is_unsized () const override { return true; }
-
-private:
-  std::vector<TypeBoundPredicate> specified_bounds;
 };
 
 class ReferenceType : public BaseType
@@ -2005,6 +2021,75 @@ BaseType::try_as<const SubstitutionRef> () const
 
 WARN_UNUSED_RESULT tl::optional<BaseType *>
 try_get_box_inner_type (BaseType *base);
+
+template <>
+WARN_UNUSED_RESULT inline bool
+BaseType::is<SpecifiedBounds> () const
+{
+  auto kind = this->get_kind ();
+  return kind == DYNAMIC || kind == OPAQUE;
+}
+
+template <>
+WARN_UNUSED_RESULT inline bool
+BaseType::is<const SpecifiedBounds> () const
+{
+  return this->is<SpecifiedBounds> ();
+}
+
+template <>
+WARN_UNUSED_RESULT inline SpecifiedBounds *
+BaseType::as<SpecifiedBounds> ()
+{
+  auto kind = this->get_kind ();
+  switch (kind)
+    {
+    case DYNAMIC:
+      return static_cast<DynamicObjectType *> (this);
+    case OPAQUE:
+      return static_cast<OpaqueType *> (this);
+    default:
+      rust_unreachable ();
+    }
+}
+
+template <>
+WARN_UNUSED_RESULT inline const SpecifiedBounds *
+BaseType::as<const SpecifiedBounds> () const
+{
+  auto kind = this->get_kind ();
+  switch (kind)
+    {
+    case DYNAMIC:
+      return static_cast<const DynamicObjectType *> (this);
+    case OPAQUE:
+      return static_cast<const OpaqueType *> (this);
+    default:
+      rust_unreachable ();
+    }
+}
+
+template <>
+WARN_UNUSED_RESULT inline SpecifiedBounds *
+BaseType::try_as<SpecifiedBounds> ()
+{
+  if (this->is<SpecifiedBounds> ())
+    {
+      return this->as<SpecifiedBounds> ();
+    }
+  return nullptr;
+}
+
+template <>
+WARN_UNUSED_RESULT inline const SpecifiedBounds *
+BaseType::try_as<const SpecifiedBounds> () const
+{
+  if (this->is<const SpecifiedBounds> ())
+    {
+      return this->as<const SpecifiedBounds> ();
+    }
+  return nullptr;
+}
 
 } // namespace TyTy
 } // namespace Rust

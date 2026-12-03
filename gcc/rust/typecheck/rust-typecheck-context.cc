@@ -679,8 +679,8 @@ TypeCheckContext::predicates_for_type (const TyTy::BaseType *receiver) const
 {
   // FIXME: start with the current item's predicates for this receiver.
   std::vector<TyTy::TypeBoundPredicate> result;
-  if (auto *dyn = receiver->try_as<const TyTy::DynamicObjectType> ())
-    result = dyn->get_specified_bounds ();
+  if (auto *bounded = receiver->try_as<const TyTy::SpecifiedBounds> ())
+    result = bounded->get_specified_bounds ();
 
   for (const auto &entry : predicates)
     {

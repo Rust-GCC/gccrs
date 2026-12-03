@@ -230,28 +230,30 @@ UnifyRules::go ()
       bool types_equal = ltype->is_equal (*rtype);
       bool should_check_bounds
 	= !types_equal && !(ltype_is_placeholder || rtype_is_placeholder);
-      // FIXME: check the relevant item predicates; only trait objects carry
-      // bounds on the type itself.
+      // FIXME: check the relevant item predicates; only trait objects and
+      // opaque types carry bounds on the type itself.
       if (should_check_bounds)
 	{
-	  auto *ldyn = ltype->try_as<TyTy::DynamicObjectType> ();
-	  auto *rdyn = rtype->try_as<TyTy::DynamicObjectType> ();
-	  bool ldyn_has_bounds
-	    = ldyn != nullptr && !ldyn->get_specified_bounds ().empty ();
-	  bool rdyn_has_bounds
-	    = rdyn != nullptr && !rdyn->get_specified_bounds ().empty ();
-	  if (ldyn_has_bounds)
+	  auto *lbounded = ltype->try_as<TyTy::SpecifiedBounds> ();
+	  auto *rbounded = rtype->try_as<TyTy::SpecifiedBounds> ();
+	  bool ltype_has_bounds
+	    = lbounded != nullptr
+	      && !lbounded->get_specified_bounds ().empty ();
+	  bool rtype_has_bounds
+	    = rbounded != nullptr
+	      && !rbounded->get_specified_bounds ().empty ();
+	  if (ltype_has_bounds)
 	    {
-	      if (!ldyn->bounds_compatible (*rtype, locus, emit_error))
+	      if (!lbounded->bounds_compatible (*rtype, locus, emit_error))
 		{
 		  // already emitted an error
 		  emit_error = false;
 		  return unify_error_type_node ();
 		}
 	    }
-	  else if (rdyn_has_bounds)
+	  else if (rtype_has_bounds)
 	    {
-	      if (!rdyn->bounds_compatible (*ltype, locus, emit_error))
+	      if (!rbounded->bounds_compatible (*ltype, locus, emit_error))
 		{
 		  // already emitted an error
 		  emit_error = false;
