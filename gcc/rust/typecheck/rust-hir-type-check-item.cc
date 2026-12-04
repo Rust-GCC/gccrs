@@ -19,6 +19,7 @@
 #include "rust-hir-type-check-item.h"
 #include "optional.h"
 #include "rust-canonical-path.h"
+#include "rust-compile-type.h"
 #include "rust-diagnostics.h"
 #include "rust-hir-item.h"
 #include "rust-hir-type-check-enumitem.h"
@@ -632,17 +633,43 @@ TypeCheckItem::visit (HIR::Enum &enum_decl)
     region_constraints);
   context->insert_type (enum_decl.get_mappings (), type);
 
-  int64_t discriminant_value = 0;
+  bool has_data_variant = false;
+  bool has_unit_discr = false;
+  bool has_data_discr = false;
+
+  tree repr_tree
+    = Compile::TyTyResolveCompile::compile (Compile::Context::get (),
+					    repr.repr);
+
+  TypeCheckEnumItem::DiscriminantState state
+    = {repr.repr, repr_tree, wi::zero (TYPE_PRECISION (repr_tree)), true, {}};
+  state.discriminant_values.reserve (enum_decl.get_variants ().size ());
+
   for (auto &variant : enum_decl.get_variants ())
     {
       TyTy::VariantDef *field_type
-	= TypeCheckEnumItem::Resolve (*variant, discriminant_value);
+	= TypeCheckEnumItem::Resolve (*variant, state);
       if (field_type)
 	{
-	  discriminant_value++;
 	  type->get_variants ().push_back (field_type);
+
+	  if (field_type->is_data_variant ())
+	    {
+	      has_data_variant = true;
+	      if (variant->has_discriminant ())
+		has_data_discr = true;
+	    }
+	  else if (variant->has_discriminant ())
+	    {
+	      has_unit_discr = true;
+	    }
 	}
     }
+
+  if (repr.repr_kind == TyTy::ADTType::ReprKind::RUST)
+    if (has_data_discr || (has_unit_discr && has_data_variant))
+      rust_error_at (enum_decl.get_locus (), ErrorCode::E0732,
+		     "%<#[repr(inttype)]%> must be specified");
 
   // Check for zero-variant enum compatibility
   if (enum_decl.is_zero_variant ())
