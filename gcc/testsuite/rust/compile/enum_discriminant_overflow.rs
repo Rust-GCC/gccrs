@@ -22,4 +22,21 @@ enum Qux {
     A = 127,
     B, // { dg-error "enum discriminant overflowed .E0370." }
 }
+
+#[repr(u64)]
+enum Wi64 {
+    A = 18446744073709551615,
+    B, // { dg-error "enum discriminant overflowed .E0370." }
+}
+
+#[repr(u64)]
+enum Wi64_1 {
+    A = 18446744073709551616, // { dg-error "integer overflows the respective type .u64." }
+}
+
+#[repr(u128)]
+enum Wi128 {
+    A = 184467640737095516120,
+}
+
 fn main() {}
