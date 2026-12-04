@@ -19,6 +19,7 @@
 #include "rust-hir-type-check-item.h"
 #include "optional.h"
 #include "rust-canonical-path.h"
+#include "rust-compile-type.h"
 #include "rust-diagnostics.h"
 #include "rust-hir-item.h"
 #include "rust-hir-type-check-enumitem.h"
@@ -636,13 +637,18 @@ TypeCheckItem::visit (HIR::Enum &enum_decl)
   bool has_unit_discr = false;
   bool has_data_discr = false;
 
-  std::map<int64_t, location_t> discriminant_values;
-  int64_t last_discriminant = -1;
+  tree repr_tree
+    = Compile::TyTyResolveCompile::compile (Compile::Context::get (),
+					    repr.repr);
+
+  TypeCheckEnumItem::DiscriminantState state
+    = {repr.repr, repr_tree, wi::zero (TYPE_PRECISION (repr_tree)), true, {}};
+  state.discriminant_values.reserve (enum_decl.get_variants ().size ());
+
   for (auto &variant : enum_decl.get_variants ())
     {
       TyTy::VariantDef *field_type
-	= TypeCheckEnumItem::Resolve (*variant, discriminant_values,
-				      last_discriminant, repr.repr);
+	= TypeCheckEnumItem::Resolve (*variant, state);
       if (field_type)
 	{
 	  type->get_variants ().push_back (field_type);
