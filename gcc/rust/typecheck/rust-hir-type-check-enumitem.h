@@ -20,7 +20,6 @@
 #define RUST_HIR_TYPE_CHECK_ENUMITEM
 
 #include "rust-hir-type-check-base.h"
-#include "rust-hir-full.h"
 
 namespace Rust {
 namespace Resolver {
@@ -28,10 +27,17 @@ namespace Resolver {
 class TypeCheckEnumItem : public TypeCheckBase
 {
 public:
-  static TyTy::VariantDef *
-  Resolve (HIR::EnumItem &item,
-	   std::map<int64_t, location_t> &discriminant_values,
-	   int64_t &last_discriminant, TyTy::BaseType *repr_type);
+  struct DiscriminantState
+  {
+    TyTy::BaseType *repr_type;
+    tree repr_tree;
+    wide_int last_discriminant;
+    bool uninit_discriminant;
+    std::vector<std::pair<wide_int, location_t>> discriminant_values;
+  };
+
+  static TyTy::VariantDef *Resolve (HIR::EnumItem &item,
+				    DiscriminantState &state);
 
 protected:
   void visit (HIR::EnumItem &item);
@@ -39,15 +45,13 @@ protected:
   void visit (HIR::EnumItemStruct &item);
 
 private:
-  TypeCheckEnumItem (std::map<int64_t, location_t> &discriminant_values,
-		     int64_t &last_discriminant, TyTy::BaseType *repr_type);
+  TypeCheckEnumItem (DiscriminantState &state);
 
   std::unique_ptr<HIR::Expr> discriminant_of (HIR::EnumItem &item);
+  PrimitiveCoreType as_coretype (TyTy::BaseType *ty);
 
   TyTy::VariantDef *variant;
-  std::map<int64_t, location_t> &discriminant_values;
-  int64_t &last_discriminant;
-  TyTy::BaseType *repr_type;
+  DiscriminantState &state;
 };
 
 } // namespace Resolver
