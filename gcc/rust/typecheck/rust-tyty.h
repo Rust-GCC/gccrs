@@ -367,6 +367,10 @@ public:
 
   virtual bool is_box () const { return false; }
 
+  // Check if a type is uninhabited - either the Never type or a variant-less
+  // enum
+  virtual bool is_uninhabited () const { return false; }
+
 protected:
   const TyTy::BaseType *
   contains_infer (std::set<const TyTy::BaseType *> &visited) const;
@@ -814,6 +818,8 @@ public:
 
   bool contains_unsafe_cell () const override;
 
+  bool is_uninhabited () const override;
+
 private:
   std::vector<TyVar> fields;
 };
@@ -1058,6 +1064,7 @@ public:
   bool contains_unsafe_cell () const override;
   virtual bool is_unsized () const override;
   virtual bool is_box () const override;
+  bool is_uninhabited () const override;
 
 private:
   DefId id;
@@ -1420,6 +1427,8 @@ public:
   ArrayType *handle_substitions (SubstitutionArgumentMappings &mappings);
 
   bool contains_unsafe_cell () const override;
+
+  bool is_uninhabited () const override;
 
 private:
   TyVar element_type;
@@ -1811,6 +1820,8 @@ public:
   BaseType *clone () const final override;
 
   std::string get_name () const override final;
+
+  bool is_uninhabited () const override;
 };
 
 // used at the type in associated types in traits
