@@ -149,6 +149,10 @@ protected:
 					 location_t locus, tree source_expr);
 
 protected:
+  tree declare_closure_function (HIR::ClosureExpr &expr,
+				 TyTy::ClosureType &closure_tyty,
+				 tree compiled_closure_tyty);
+
   tree generate_closure_function (HIR::ClosureExpr &expr,
 				  TyTy::ClosureType &closure_tyty,
 				  tree compiled_closure_tyty);
