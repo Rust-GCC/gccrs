@@ -3190,10 +3190,14 @@ CompileExpr::visit (HIR::ClosureExpr &expr)
 }
 
 tree
-CompileExpr::generate_closure_function (HIR::ClosureExpr &expr,
-					TyTy::ClosureType &closure_tyty,
-					tree compiled_closure_tyty)
+CompileExpr::declare_closure_function (HIR::ClosureExpr &expr,
+				       TyTy::ClosureType &closure_tyty,
+				       tree compiled_closure_tyty)
 {
+  tree existing = ctx->lookup_closure_decl (&closure_tyty);
+  if (existing != error_mark_node)
+    return existing;
+
   TyTy::FnType *fn_tyty = nullptr;
   tree compiled_fn_type
     = generate_closure_fntype (expr, closure_tyty, compiled_closure_tyty,
@@ -3222,6 +3226,21 @@ CompileExpr::generate_closure_function (HIR::ClosureExpr &expr,
   // insert into the context
   ctx->insert_function_decl (fn_tyty, fndecl);
   ctx->insert_closure_decl (&closure_tyty, fndecl);
+
+  return fndecl;
+}
+
+tree
+CompileExpr::generate_closure_function (HIR::ClosureExpr &expr,
+					TyTy::ClosureType &closure_tyty,
+					tree compiled_closure_tyty)
+{
+  tree fndecl
+    = declare_closure_function (expr, closure_tyty, compiled_closure_tyty);
+  // a generic fn calling the closure may have declared it already, but only
+  // the closure expression compiles the body
+  if (fndecl == error_mark_node || DECL_SAVED_TREE (fndecl) != NULL_TREE)
+    return fndecl;
 
   // setup the parameters
   std::vector<Bvariable *> param_vars;
@@ -3426,6 +3445,27 @@ CompileExpr::generate_possible_fn_trait_call (HIR::CallExpr &expr,
 
   tree function = error_mark_node;
   bool found_closure = ctx->lookup_function_decl (id, &function, dId, fn_sig);
+  if (!found_closure)
+    {
+      // A closure passed straight into a generic fn is called from that fn's
+      // body before the closure expression itself is compiled, so declare its
+      // function now and leave the body to the closure expression. Closures
+      // are only compiled as FnOnce for now, so this only handles call_once,
+      // which takes the closure by value.
+      auto closure = fn_sig->get_self_type ()
+		       ->destructure ()
+		       ->try_as<TyTy::ClosureType> ();
+      if (closure != nullptr)
+	{
+	  auto closure_expr
+	    = ctx->get_mappings ().hir.exprs.lookup (closure->get_ref ());
+	  rust_assert (closure_expr);
+	  function = declare_closure_function (
+	    static_cast<HIR::ClosureExpr &> (*closure_expr.value ()), *closure,
+	    TyTyResolveCompile::compile (ctx, closure));
+	  found_closure = function != error_mark_node;
+	}
+    }
   if (!found_closure)
     {
       // something went wrong we still return true as this was meant to be an fn
