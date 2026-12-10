@@ -211,6 +211,10 @@ private:
   void describe_node (const std::string &node_name,
 		      std::function<void ()> visitor);
 
+  void delimited (const DelimType delim, std::function<void ()> visitor,
+		  location_t open_locus = UNDEF_LOCATION,
+		  location_t closed_locus = UNDEF_LOCATION);
+
   void trailing_comma ();
   void newline ();
   void indentation ();
