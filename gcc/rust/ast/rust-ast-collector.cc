@@ -114,6 +114,33 @@ TokenCollector::describe_node (const std::string &node_name,
   tokens.push_back (CollectItem::make_end_node_description (node_name));
 }
 
+static std::pair<TokenId, TokenId>
+get_delimiters (DelimType delim)
+{
+  switch (delim)
+    {
+    case PARENS:
+      return {LEFT_PAREN, RIGHT_PAREN};
+    case SQUARE:
+      return {LEFT_SQUARE, RIGHT_SQUARE};
+    case CURLY:
+      return {LEFT_CURLY, RIGHT_CURLY};
+    default:
+      rust_unreachable ();
+    }
+}
+
+void
+TokenCollector::delimited (const DelimType delim,
+			   std::function<void ()> visitor,
+			   location_t open_locus, location_t closed_locus)
+{
+  auto delimiters = get_delimiters (delim);
+  push (Rust::Token::make (delimiters.first, open_locus));
+  visitor ();
+  push (Rust::Token::make (delimiters.second, closed_locus));
+}
+
 void
 TokenCollector::visit (Visitable &v)
 {
@@ -2625,22 +2652,6 @@ TokenCollector::visit (ExternBlock &block)
 
     visit_items_as_block (block.get_extern_items (), {});
   });
-}
-
-static std::pair<TokenId, TokenId>
-get_delimiters (DelimType delim)
-{
-  switch (delim)
-    {
-    case PARENS:
-      return {LEFT_PAREN, RIGHT_PAREN};
-    case SQUARE:
-      return {LEFT_SQUARE, RIGHT_SQUARE};
-    case CURLY:
-      return {LEFT_CURLY, RIGHT_CURLY};
-    default:
-      rust_unreachable ();
-    }
 }
 
 void
