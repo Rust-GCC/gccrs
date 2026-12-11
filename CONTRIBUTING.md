@@ -55,6 +55,8 @@ and the link to the GitHub PR sent to the submitter.
 * Please take the time to create good git commit messages.
   See the existing format of them in the git log or refer to something like: https://chris.beams.io/posts/git-commit/
 
+* Read and adhere to the [GCC AI usage policy](https://gcc.gnu.org/ai-policy.html).
+
 #### Running `clang-format` locally
 
 * on all files using python scripts
