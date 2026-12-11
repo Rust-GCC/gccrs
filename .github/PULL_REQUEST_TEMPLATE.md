@@ -9,13 +9,14 @@ in the git commit message.
 Here is a checklist to help you with your PR.
 
 - \[ ] GCC development requires copyright assignment or the Developer's Certificate of Origin sign-off, see https://gcc.gnu.org/contribute.html or https://gcc.gnu.org/dco.html
-- \[ ] Read contributing guidlines
+- \[ ] Read contributing guidelines
 - \[ ] `make check-rust` passes locally
 - \[ ] Run `clang-format`
 - \[ ] Added any relevant test cases to `gcc/testsuite/rust/`
+- \[ ] Familiarize yourself with the [GCC AI usage policy](https://gcc.gnu.org/ai-policy.html)
 
-Note that you can skip the above if you are just opening a WIP PR in
-order to get feedback.
+If you are opening a Draft PR simply to gather feedback, do not worry about coding conventions,
+passing the testsuite, or the formatting of your commits just yet.
 ---
 
 *Please write a comment explaining your change. This is the message
