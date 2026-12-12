@@ -4,7 +4,7 @@
 #[lang = "sized"]
 pub trait Sized {}
 
-enum Option<T> {
+enum Option<T> { // { dg-warning "enum is never used" }
     None,
     Some(T),
 }

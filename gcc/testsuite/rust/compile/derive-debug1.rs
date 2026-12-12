@@ -4,25 +4,23 @@
 #[lang = "sized"]
 trait Sized {}
 
-mod core {
-    pub mod result {
-        pub enum Result<T, E> {
-            #[lang = "Ok"]
-            Ok(T),
-            #[lang = "Err"]
-            Err(E),
-        }
+pub mod result {
+    pub enum Result<T, E> {
+        #[lang = "Ok"]
+        Ok(T),
+        #[lang = "Err"]
+        Err(E),
     }
+}
 
-    mod fmt {
-        struct Formatter; // { dg-warning "is never constructed" }
-        struct Error; // { dg-warning "is never constructed" }
+mod fmt {
+    struct Formatter; // { dg-warning "is never constructed" }
+    struct Error; // { dg-warning "is never constructed" }
 
-        type Result = crate::core::result::Result<(), Error>;
+    type Result = crate::result::Result<(), Error>;
 
-        trait Debug {
-            fn fmt(&self, fmt: &mut Formatter) -> Result;
-        }
+    trait Debug {
+        fn fmt(&self, fmt: &mut Formatter) -> Result;
     }
 }
 
