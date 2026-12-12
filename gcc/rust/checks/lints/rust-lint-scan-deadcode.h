@@ -148,11 +148,8 @@ public:
   {
     if (!flag_unused_check_2_0)
       return;
-    std::string var_name = item.get_identifier ().as_string ();
-    bool starts_with_under_score = var_name.at (0) == '_';
     HirId hirId = item.get_mappings ().get_hirid ();
-    if (should_warn (hirId) && !item.get_visibility ().is_public ()
-	&& !starts_with_under_score)
+    if (should_warn (hirId, item.get_identifier (), item.get_visibility ()))
       rust_warning_at (item.get_locus (), OPT_Wunused_variable,
 		       "deadcode const item %qs",
 		       item.get_identifier ().as_string ().c_str ());
@@ -162,11 +159,8 @@ public:
   {
     if (!flag_unused_check_2_0)
       return;
-    std::string var_name = item.get_identifier ().as_string ();
-    bool starts_with_under_score = var_name.at (0) == '_';
     HirId hirId = item.get_mappings ().get_hirid ();
-    if (should_warn (hirId) && !item.get_visibility ().is_public ()
-	&& !starts_with_under_score)
+    if (should_warn (hirId, item.get_identifier (), item.get_visibility ()))
       rust_warning_at (item.get_locus (), OPT_Wunused_variable,
 		       "deadcode static item %qs",
 		       item.get_identifier ().as_string ().c_str ());
