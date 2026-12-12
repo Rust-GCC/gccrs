@@ -2365,6 +2365,7 @@ void
 TokenCollector::visit (EnumItemTuple &item)
 {
   describe_node (std::string ("EnumItemTuple"), [this, &item] () {
+    visit_items_as_lines (item.get_outer_attrs ());
     auto id = item.get_identifier ().as_string ();
     push (Rust::Token::make_identifier (item.get_locus (), std::move (id)));
     delimited (PARENS, [this, &item] () {
@@ -2382,6 +2383,7 @@ void
 TokenCollector::visit (EnumItemStruct &item)
 {
   describe_node (std::string ("EnumItemStruct"), [this, &item] () {
+    visit_items_as_lines (item.get_outer_attrs ());
     auto id = item.get_identifier ().as_string ();
     push (Rust::Token::make_identifier (item.get_locus (), std::move (id)));
     visit_items_as_block (item.get_struct_fields (),
