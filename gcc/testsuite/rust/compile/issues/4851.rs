@@ -4,7 +4,7 @@
 #[lang = "sized"]
 trait Sized {}
 
-enum FpCategory {
+enum FpCategory { // { dg-warning "enum is never used" }
     Zero,
     Subnormal,
     Infinite,

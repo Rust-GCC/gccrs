@@ -1,7 +1,7 @@
 #![feature(no_core)]
 #![no_core]
 
-enum E {
+enum E { // { dg-warning "enum is never used" }
     A = {
         enum E { B }
         0

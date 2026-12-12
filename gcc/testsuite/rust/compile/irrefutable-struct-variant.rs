@@ -1,9 +1,9 @@
 #![feature(no_core)]
 #![no_core]
-enum E {
+enum E { // { dg-warning "enum is never used" }
     S { x: i32 },
 }
-enum T {
+enum T { // { dg-warning "enum is never used" }
     T(i32, i32),
 }
 fn _a(E::S { x }: E) {}

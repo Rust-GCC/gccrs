@@ -1,7 +1,7 @@
 #![feature(no_core)]
 #![no_core]
 
-enum Foo {
+enum Foo { // { dg-warning "enum is never used" }
     Relaxed,
     SeqCst,
     StressedOut,
