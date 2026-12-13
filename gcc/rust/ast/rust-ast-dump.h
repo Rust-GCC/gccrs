@@ -104,8 +104,10 @@ public:
 	    break;
 	  case AST::CollectItem::Kind::Newline:
 	    if (configuration.newline == Configuration::Newline::Dump)
-	      stream << "\n";
-	    previous = nullptr;
+	      {
+		stream << "\n";
+		previous = nullptr;
+	      }
 	    break;
 	  case AST::CollectItem::Kind::BeginNodeDescription:
 	    if (configuration.dump_node_description
