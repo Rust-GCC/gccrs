@@ -242,6 +242,7 @@ MacroBuiltin::include_handler (location_t invoc_locus,
   rust_debug ("Attempting to parse included file %s", target_filename);
 
   Lexer lex (target_filename, std::move (target_file), linemap);
+  lex.skip_start ();
   Parser<Lexer> parser (lex);
   std::unique_ptr<AST::Expr> parsed_expr = nullptr;
   std::vector<std::unique_ptr<AST::Item>> parsed_items{};

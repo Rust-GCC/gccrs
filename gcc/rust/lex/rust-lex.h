@@ -184,6 +184,9 @@ public:
   // Peeks the current token.
   const_TokenPtr peek_token () { return peek_token (0); }
 
+  // Skips any shebang at the start of a file.
+  void skip_start ();
+
   // Builds a token from the input queue.
   TokenPtr build_token ();
 

@@ -644,6 +644,7 @@ Session::compile_crate (const char *filename)
       return;
     }
 
+  lex.skip_start ();
   Parser<Lexer> parser (lex);
 
   // generate crate from parser
