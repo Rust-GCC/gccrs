@@ -3602,6 +3602,7 @@ Module::load_items ()
   rust_debug ("Attempting to parse file %s", module_file.c_str ());
 
   Lexer lex (module_file.c_str (), std::move (file_wrap), linemap);
+  lex.skip_start ();
   Parser<Lexer> parser (lex);
 
   // we need to parse any possible inner attributes for this module
