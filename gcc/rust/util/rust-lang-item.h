@@ -132,7 +132,7 @@ public:
     SLICE_U8,
     SLICE,
     STR,
-    // NOTE: CStr is not present in Rust 1.49, and is only backported for
+    // NOTE: CStr is not present before Rust 1.71, and is only backported for
     // compilation of Rust for Linux with a patched core lib.
     CSTR,
     F32_RUNTIME,

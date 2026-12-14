@@ -164,10 +164,10 @@ std::unordered_map<std::string, AST::MacroTranscriberFunc>
     {"Ord", MacroBuiltin::proc_macro_builtin},
     {"PartialOrd", MacroBuiltin::proc_macro_builtin},
     {"Hash", MacroBuiltin::proc_macro_builtin},
-    /* offset_of is not declared in Rust 1.49 but still needed for
+    /* offset_of is not declared before Rust 1.71 but still needed for
        Rust-for-Linux, so we still create a transcriber and warn the user */
     {"offset_of", MacroBuiltin::offset_of_handler},
-    /* cfg_select! is also not declared in Rust 1.49 but also needed for RfL */
+    /* cfg_select! is not a built-in macro before Rust 1.90 but is also needed for RfL */
     {"cfg_select", MacroBuiltin::cfg_select_handler},
 };
 
