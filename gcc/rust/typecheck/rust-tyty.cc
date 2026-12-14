@@ -2242,6 +2242,41 @@ ADTType::is_box () const
   return false;
 }
 
+bool
+ADTType::is_uninhabited () const
+{
+  if (is_enum ())
+    {
+      if (number_of_variants () == 0)
+	return true;
+
+      for (auto variant : get_variants ())
+	{
+	  bool variant_is_uninhabited = false;
+	  for (auto field : variant->get_fields ())
+	    {
+	      if (field->get_field_type ()->is_uninhabited ())
+		{
+		  variant_is_uninhabited = true;
+		  break;
+		}
+	    }
+	  if (!variant_is_uninhabited)
+	    return false;
+	}
+
+      // all variants are uninhabited
+      return true;
+    }
+
+  if (is_struct_struct () || is_tuple_struct ())
+    for (auto field : get_variants ().front ()->get_fields ())
+      if (field->get_field_type ()->is_uninhabited ())
+	return true;
+
+  return false;
+}
+
 // TupleType
 
 TupleType::TupleType (HirId ref, location_t locus, std::vector<TyVar> fields,
@@ -2401,6 +2436,16 @@ TupleType::contains_unsafe_cell () const
   for (auto &field : get_fields ())
     if (field.get_tyty ()->contains_unsafe_cell ())
       return true;
+  return false;
+}
+
+bool
+TupleType::is_uninhabited () const
+{
+  for (auto field : get_fields ())
+    if (field.get_tyty ()->is_uninhabited ())
+      return true;
+
   return false;
 }
 
@@ -2872,6 +2917,24 @@ bool
 ArrayType::contains_unsafe_cell () const
 {
   return get_element_type ()->contains_unsafe_cell ();
+}
+
+bool
+ArrayType::is_uninhabited () const
+{
+  if (get_element_type ()->is_uninhabited ())
+    {
+      if (get_capacity ()->get_kind () == TyTy::TypeKind::CONST)
+	{
+	  auto cap_val = static_cast<TyTy::ConstValueType *> (
+	    get_capacity ()->as_const_type ());
+	  size_t cap_wi
+	    = (size_t) wi::to_wide (cap_val->get_value ()).to_uhwi ();
+	  return cap_wi != 0;
+	}
+    }
+
+  return false;
 }
 
 void
@@ -4482,6 +4545,12 @@ BaseType *
 NeverType::clone () const
 {
   return new NeverType (get_ref (), get_ty_ref (), get_combined_refs ());
+}
+
+bool
+NeverType::is_uninhabited () const
+{
+  return true;
 }
 
 // placeholder type
