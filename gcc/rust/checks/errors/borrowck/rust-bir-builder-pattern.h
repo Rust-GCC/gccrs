@@ -52,7 +52,11 @@ class PatternBindingBuilder : protected AbstractBuilder,
       : builder (builder), init (builder->init), regions (builder->regions)
     {}
 
-    ~SavedState () { builder->init = init; }
+    ~SavedState ()
+    {
+      builder->init = init;
+      builder->regions = regions;
+    }
   };
 
 public:
