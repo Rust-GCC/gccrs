@@ -36,7 +36,7 @@ class PatternBindingBuilder : protected AbstractBuilder,
   /** Value of initialization expression. */
   gcc::optional<PlaceId> init;
   gcc::optional<TyTy::BaseType *> type_annotation;
-  gcc::optional<FreeRegions> regions;
+  FreeRegions regions;
 
   /** Emulates recursive stack saving and restoring inside a visitor. */
   class SavedState
@@ -45,7 +45,7 @@ class PatternBindingBuilder : protected AbstractBuilder,
 
   public:
     const gcc::optional<PlaceId> init;
-    const gcc::optional<FreeRegions> regions;
+    const FreeRegions regions;
 
   public:
     explicit SavedState (PatternBindingBuilder *builder)
@@ -62,8 +62,7 @@ class PatternBindingBuilder : protected AbstractBuilder,
 public:
   PatternBindingBuilder (BuilderContext &ctx, gcc::optional<PlaceId> init,
 			 gcc::optional<TyTy::BaseType *> type_annotation)
-    : AbstractBuilder (ctx), init (init), type_annotation (type_annotation),
-      regions (gcc::nullopt)
+    : AbstractBuilder (ctx), init (init), type_annotation (type_annotation)
   {}
 
   void go (HIR::Pattern &pattern) { pattern.accept_vis (*this); }
