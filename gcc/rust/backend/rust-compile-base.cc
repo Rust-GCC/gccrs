@@ -919,7 +919,20 @@ HIRCompileBase::compile_function (
 		      end_location);
   ctx->push_block (body_scope_block);
 
-  compile_function_body (fndecl, *function_body, tyret);
+  // the body of drop_in_place is a placeholder for the drop glue of its
+  // pointee, which only the compiler can generate
+  auto drop_in_place
+    = ctx->get_mappings ().lookup_lang_item (LangItem::Kind::DROP_IN_PLACE);
+  if (drop_in_place.has_value () && fntype->get_id () == drop_in_place.value ()
+      && param_vars.size () == 1)
+    {
+      tree glue = CompileDrop (ctx).compile_drop_in_place (
+	param_vars[0], fntype->param_at (0).get_type (), locus);
+      if (glue != NULL_TREE)
+	ctx->add_statement (glue);
+    }
+  else
+    compile_function_body (fndecl, *function_body, tyret);
 
   tree body_cleanup = CompileDrop (ctx).build_current_scope_drop_cleanup ();
   tree body_bind_tree

@@ -876,7 +876,6 @@ warn_if_stub_lang_item (location_t locus, LangItem::Kind kind)
     case LangItem::Kind::GENERATOR_STATE:
     case LangItem::Kind::MAYBE_UNINIT:
     case LangItem::Kind::BOX_FREE:
-    case LangItem::Kind::DROP_IN_PLACE:
       rust_warning_at (locus, 0, "%qs is not implemented and has no effect",
 		       LangItem::PrettyString (kind).c_str ());
       break;

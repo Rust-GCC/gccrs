@@ -32,5 +32,5 @@ pub union MaybeUninit<T> {
     value: ManuallyDrop<T>,
 }
 
-#[lang = "drop_in_place"] // { dg-warning "...lang = .drop_in_place... is not implemented and has no effect" }
+#[lang = "drop_in_place"]
 pub unsafe fn drop_in_place<T: ?Sized>(to_drop: *mut T) {}
