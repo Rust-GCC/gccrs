@@ -509,6 +509,7 @@ extern GTY(()) tree cp_global_trees[CPTI_MAX];
       MUST_NOT_THROW_CATCH_P (in MUST_NOT_THROW_EXPR)
       MULTIPLE_NAMES_PARM_P (in PARM_DECL)
       SPLICE_EXPR_ADDRESS_P (in SPLICE_EXPR)
+      BASELINK_USING_P (in BASELINK)
    3: IMPLICIT_RVALUE_P (in NON_LVALUE_EXPR or STATIC_CAST_EXPR)
       ICS_BAD_FLAG (in _CONV)
       FN_TRY_BLOCK_P (in TRY_BLOCK)
@@ -533,7 +534,7 @@ extern GTY(()) tree cp_global_trees[CPTI_MAX];
       LOOKUP_FOUND_P (in RECORD_TYPE, UNION_TYPE, ENUMERAL_TYPE, NAMESPACE_DECL)
       FNDECL_MANIFESTLY_CONST_EVALUATED (in FUNCTION_DECL)
       TARGET_EXPR_INTERNAL_P (in TARGET_EXPR)
-      CONTRACT_CONST (in ASSERTION_, PRECONDITION_, POSTCONDITION_STMT)
+      CONTRACT_EXPLICITLY_ENFORCED (in ASSERTION_, PRECONDITION_, POSTCONDITION_STMT)
       DECL_HAS_DEFAULT_ARGUMENT_P (in PARM_DECL)
       SPLICE_EXPR_TARGS_P (in SPLICE_EXPR)
    5: IDENTIFIER_VIRTUAL_P (in IDENTIFIER_NODE)
@@ -592,7 +593,6 @@ extern GTY(()) tree cp_global_trees[CPTI_MAX];
       LABEL_DECL_SWITCH_NAME (in LABEL_DECL)
    5: DECL_INTERFACE_KNOWN.
    6: DECL_THIS_STATIC (in VAR_DECL, FUNCTION_DECL or PARM_DECL)
-      DECL_FIELD_IS_BASE (in FIELD_DECL)
       TYPE_DECL_ALIAS_P (in TYPE_DECL)
       LABEL_DECL_LOOP_SWITCH_NAME_VALID (in LABEL_DECL)
    7: DECL_THUNK_P (in a member FUNCTION_DECL)
@@ -614,7 +614,8 @@ extern GTY(()) tree cp_global_trees[CPTI_MAX];
      For a FUNCTION_TYPE or METHOD_TYPE, this is TYPE_RAISES_EXCEPTIONS.
      For a POINTER_TYPE (to a METHOD_TYPE), this is TYPE_PTRMEMFUNC_TYPE.
      For an ENUMERAL_TYPE, BOUND_TEMPLATE_TEMPLATE_PARM_TYPE,
-     RECORD_TYPE or UNION_TYPE this is TYPE_TEMPLATE_INFO,
+     RECORD_TYPE or UNION_TYPE this is TYPE_TEMPLATE_INFO.
+     For a BITINT_TYPE, this is BITINT_PREC.
 
   BINFO_VIRTUALS
      For a binfo, this is a TREE_LIST.  There is an entry for each
@@ -1193,6 +1194,9 @@ struct GTY(()) tree_template_decl {
    to the lookup being performed from an incomplete-class context.  */
 #define BASELINK_FUNCTIONS_MAYBE_INCOMPLETE_P(NODE) \
   TREE_LANG_FLAG_1 (BASELINK_CHECK (NODE))
+/* Nonzero if created for OVL_USING_P OVERLOAD.  */
+#define BASELINK_USING_P(NODE) \
+  TREE_LANG_FLAG_2 (BASELINK_CHECK (NODE))
 
 struct GTY(()) tree_baselink {
   struct tree_common common;
@@ -4942,29 +4946,29 @@ get_vec_init_expr (tree t)
 #define DECL_EXTERNAL_LINKAGE_P(DECL) \
   (decl_linkage (DECL) == lk_external)
 
-/* Keep these codes in ascending code order.  */
-
-#define INTEGRAL_CODE_P(CODE)	\
-  ((CODE) == ENUMERAL_TYPE	\
-   || (CODE) == BOOLEAN_TYPE	\
-   || (CODE) == INTEGER_TYPE)
-
 /* [basic.fundamental]
 
-   Types  bool, char, wchar_t, and the signed and unsigned integer types
+   Types bool, char, wchar_t, and the signed and unsigned integer types
    are collectively called integral types.
 
    Note that INTEGRAL_TYPE_P, as defined in tree.h, allows enumeration
    types as well, which is incorrect in C++.  Keep these checks in
    ascending code order.  */
-#define CP_INTEGRAL_TYPE_P(TYPE)		\
-  (TREE_CODE (TYPE) == BOOLEAN_TYPE		\
-   || TREE_CODE (TYPE) == INTEGER_TYPE)
+#define CP_INTEGRAL_CODE_P(CODE)		\
+  ((CODE) == BOOLEAN_TYPE			\
+   || (CODE) == INTEGER_TYPE			\
+   || (CODE) == BITINT_TYPE)
 
-/* Returns true if TYPE is an integral or enumeration name.  Keep
-   these checks in ascending code order.  */
+#define CP_INTEGRAL_TYPE_P(TYPE)		\
+  CP_INTEGRAL_CODE_P (TREE_CODE (TYPE))
+
+/* Keep these codes in ascending code order.  */
+#define INTEGRAL_CODE_P(CODE)	\
+  ((CODE) == ENUMERAL_TYPE || CP_INTEGRAL_CODE_P (CODE))
+
+/* Returns true if TYPE is an integral or enumeration name.  */
 #define INTEGRAL_OR_ENUMERATION_TYPE_P(TYPE) \
-   (TREE_CODE (TYPE) == ENUMERAL_TYPE || CP_INTEGRAL_TYPE_P (TYPE))
+  INTEGRAL_CODE_P (TREE_CODE (TYPE))
 
 /* Returns true if TYPE is an integral or unscoped enumeration type.  */
 #define INTEGRAL_OR_UNSCOPED_ENUMERATION_TYPE_P(TYPE) \
@@ -5246,6 +5250,10 @@ get_vec_init_expr (tree t)
 #define INDIRECT_TYPE_P(NODE)			\
   (TYPE_PTR_P (NODE) || TYPE_REF_P (NODE))
 
+/* Precision of BITINT_TYPE when dependent.  */
+#define BITINT_PREC(NODE) \
+  TYPE_LANG_SLOT_1 (BITINT_TYPE_CHECK (NODE))
+
 /* Returns true if NODE is an object type:
 
      [basic.types]
@@ -5359,7 +5367,8 @@ get_vec_init_expr (tree t)
   (((ptrmem_cst_t)PTRMEM_CST_CHECK (NODE))->member)
 
 /* For a pointer-to-member constant `X::Y' this is a location where
-   the address of the member has been taken.  */
+   the address of the member has been taken or where the address has
+   been used.  */
 #define PTRMEM_CST_LOCATION(NODE) \
   (((ptrmem_cst_t)PTRMEM_CST_CHECK (NODE))->locus)
 
@@ -5440,11 +5449,6 @@ get_vec_init_expr (tree t)
    instantiated.  */
 #define DECL_INSTANTIATING_NSDMI_P(NODE) \
   DECL_LANG_FLAG_2 (FIELD_DECL_CHECK (NODE))
-
-/* Nonzero for FIELD_DECL node means that this field is a base class
-   of the parent object, as opposed to a member field.  */
-#define DECL_FIELD_IS_BASE(NODE) \
-  DECL_LANG_FLAG_6 (FIELD_DECL_CHECK (NODE))
 
 /* Nonzero for FIELD_DECL node means that this field is a simple (no
    explicit initializer) lambda capture field, making it invisible to
@@ -7013,6 +7017,7 @@ enum cp_decl_spec {
   ds_complex,
   ds_constinit,
   ds_consteval,
+  ds_bitint,
   ds_this, /* Index of last element of decl_spec_names.  */
   ds_thread,
   ds_type_spec,
@@ -8656,6 +8661,7 @@ extern cp_expr finish_id_expression		(tree, tree, tree,
                                                  location_t);
 extern tree finish_typeof			(tree);
 extern tree finish_underlying_type	        (tree);
+extern tree finish_make_signed			(tree, bool, tsubst_flags_t);
 extern tree calculate_bases                     (tree, tsubst_flags_t);
 extern tree finish_bases                        (tree, bool);
 extern tree calculate_direct_bases              (tree, tsubst_flags_t);
@@ -9153,6 +9159,8 @@ extern tree finish_binary_fold_expr          (location_t, tree, tree, int);
 extern tree treat_lvalue_as_rvalue_p	     (tree, bool);
 extern bool decl_in_std_namespace_p	     (tree);
 extern void maybe_warn_pessimizing_move	     (tree, tree, bool);
+extern tree finish_bitint			(location_t, tree, bool,
+						 tsubst_flags_t);
 
 /* in typeck2.cc */
 extern void require_complete_eh_spec_types	(tree, tree);
@@ -9318,7 +9326,7 @@ extern tree cp_fold_maybe_rvalue		(tree, bool);
 extern tree cp_fold_rvalue			(tree);
 extern tree cp_fold_non_odr_use			(tree, bool);
 extern tree cp_fully_fold			(tree);
-extern tree cp_fully_fold_init			(tree);
+extern tree cp_fully_fold_init			(tree, tree = NULL_TREE);
 extern tree predeclare_vla			(tree);
 extern void clear_fold_cache			(void);
 extern tree lookup_hotness_attribute		(tree);
@@ -9335,6 +9343,8 @@ extern tree cp_fold_immediate			(tree *, mce_value,
 						 tree = current_function_decl);
 extern void process_and_check_pending_immediate_escalating_fns ();
 extern bool is_invisiref_parm 			(const_tree);
+extern void taking_address_of_imm_fn_error	(tree, tree,
+						 diagnostics::kind = diagnostics::kind::error);
 
 /* in name-lookup.cc */
 extern tree strip_using_decl                    (tree);
@@ -9609,7 +9619,7 @@ extern tree get_null_reflection () ATTRIBUTE_PURE;
 extern bool null_reflection_p (const_tree) ATTRIBUTE_PURE;
 extern void rewrite_null_reflection (tree &);
 extern tree splice (tree);
-extern bool check_out_of_consteval_use (tree, bool = true);
+extern bool check_out_of_consteval_use (tree, tree = NULL_TREE);
 extern bool consteval_only_p (tree);
 extern bool compare_reflections (tree, tree) ATTRIBUTE_PURE;
 extern bool valid_splice_type_p (const_tree) ATTRIBUTE_PURE;

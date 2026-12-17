@@ -4839,9 +4839,9 @@ build_vec_init (tree base, tree maxindex, tree init,
 	     cleanups for any temporaries in the initialization are naturally
 	     within our cleanup region, so we don't want
 	     wrap_temporary_cleanups to do anything for arrays.  But if the
-	     array is a subobject, we need to tell split_nonconstant_init or
-	     cp_genericize_target_expr how to turn off this cleanup in favor
-	     of the cleanup for the complete object.
+	     array is a subobject, we need to tell build_disable_temp_cleanup
+	     how to turn off this cleanup in favor of the cleanup for the
+	     complete object: clear rval so the vec_delete does nothing.
 
 	     ??? For an array temporary such as an initializer_list backing
 	     array, it would avoid redundancy to leave this cleanup active,
@@ -4930,6 +4930,7 @@ build_vec_init (tree base, tree maxindex, tree init,
 	    {
 	      if (digested
 		  && (TREE_CODE (type) == INTEGER_TYPE
+		      || TREE_CODE (type) == BITINT_TYPE
 		      || is_byte_access_type (type))
 		  && TYPE_PRECISION (type) == CHAR_BIT)
 		{

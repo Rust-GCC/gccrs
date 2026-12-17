@@ -207,6 +207,8 @@ VALGRIND_DRIVER_DEFINES = @valgrind_path_defines@
 .-warn = $(STRICT_WARN)
 build-warn = $(STRICT_WARN)
 rtl-ssa-warn = $(STRICT_WARN)
+sym-exec-warn = $(STRICT_WARN)
+stdbackport-warn = $(STRICT_WARN)
 GCC_WARN_CFLAGS = $(LOOSE_WARN) $(C_LOOSE_WARN) $($(@D)-warn) $(if $(filter-out $(STRICT_WARN),$($(@D)-warn)),,$(C_STRICT_WARN)) $($@-warn)
 GCC_WARN_CXXFLAGS = $(LOOSE_WARN) $($(@D)-warn) $($@-warn)
 
@@ -1108,7 +1110,8 @@ RTL_SSA_H = $(PRETTY_PRINT_H) insn-config.h splay-tree-utils.h \
 	    rtl-ssa/accesses.h rtl-ssa/insns.h rtl-ssa/blocks.h \
 	    rtl-ssa/changes.h rtl-ssa/functions.h rtl-ssa/is-a.inl \
 	    rtl-ssa/access-utils.h rtl-ssa/insn-utils.h rtl-ssa/movement.h \
-	    rtl-ssa/change-utils.h rtl-ssa/member-fns.inl
+	    rtl-ssa/change-utils.h rtl-ssa/member-fns.inl \
+	    rtl-ssa/def-propagation.h
 
 #
 # Now figure out from those variables how to compile and link.

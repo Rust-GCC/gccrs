@@ -1046,6 +1046,8 @@ cxx_pretty_printer::conditional_expression (tree e)
       pp_space (this);
       expression (TREE_OPERAND (e, 1));
       pp_space (this);
+      pp_colon (this);
+      pp_space (this);
       assignment_expression (TREE_OPERAND (e, 2));
     }
   else
@@ -1462,6 +1464,21 @@ cxx_pretty_printer::simple_type_specifier (tree t)
 
     case TRAIT_TYPE:
       pp_cxx_trait (this, t);
+      break;
+
+    case BITINT_TYPE:
+      if (TYPE_NAME (t) == NULL_TREE
+	  && TYPE_PRECISION (t) == 0
+	  && BITINT_PREC (t))
+	{
+	  if (TYPE_UNSIGNED (t))
+	    pp_c_ws_string (this, "unsigned");
+	  pp_c_ws_string (this, "_BitInt(");
+	  expression (BITINT_PREC (t));
+	  pp_right_paren (this);
+	  break;
+	}
+      c_pretty_printer::simple_type_specifier (t);
       break;
 
     case OPAQUE_TYPE:

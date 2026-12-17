@@ -5996,6 +5996,10 @@ cxx_eval_conditional_expression (const constexpr_ctx *ctx, tree t,
     val = TREE_OPERAND (t, 1);
   if (TREE_CODE (t) == IF_STMT && !val)
     val = void_node;
+  else if (TREE_CODE (t) == COND_EXPR
+	   && lval == vc_prvalue
+	   && is_bitfield_expr_with_lowered_type (val))
+    val = fold_convert_loc (EXPR_LOCATION (t), TREE_TYPE (t), val);
 
   /* P2564: If we aren't in immediate function context (including a manifestly
      constant-evaluated expression), check any uses of immediate functions in
@@ -6916,7 +6920,8 @@ cxx_eval_bit_field_ref (const constexpr_ctx *ctx, tree t,
       STRIP_ANY_LOCATION_WRAPPER (value);
       if (bitpos == start && DECL_SIZE (field) == TREE_OPERAND (t, 1))
 	return value;
-      if (TREE_CODE (TREE_TYPE (field)) == INTEGER_TYPE
+      if ((TREE_CODE (TREE_TYPE (field)) == INTEGER_TYPE
+	   || TREE_CODE (TREE_TYPE (field)) == BITINT_TYPE)
 	  && TREE_CODE (value) == INTEGER_CST
 	  && tree_fits_shwi_p (bitpos)
 	  && tree_fits_shwi_p (DECL_SIZE (field)))
@@ -11554,22 +11559,6 @@ find_heap_var_refs (tree *tp, int *walk_subtrees, void */*data*/)
   return NULL_TREE;
 }
 
-/* Find immediate function decls in *TP if any.  */
-
-static tree
-find_immediate_fndecl (tree *tp, int *walk_subtrees, void */*data*/)
-{
-  if (TREE_CODE (*tp) == FUNCTION_DECL && DECL_IMMEDIATE_FUNCTION_P (*tp))
-    return *tp;
-  if (TREE_CODE (*tp) == PTRMEM_CST
-      && TREE_CODE (PTRMEM_CST_MEMBER (*tp)) == FUNCTION_DECL
-      && DECL_IMMEDIATE_FUNCTION_P (PTRMEM_CST_MEMBER (*tp)))
-    return PTRMEM_CST_MEMBER (*tp);
-  if (REFLECT_EXPR_P (*tp))
-    *walk_subtrees = 0;
-  return NULL_TREE;
-}
-
 /* T has TREE_CONSTANT set but has been deemed not a valid C++ constant
    expression.  Return a version of T that has TREE_CONSTANT cleared.  */
 
@@ -11687,7 +11676,6 @@ cxx_eval_outermost_constant_expr (tree t, bool allow_non_constant,
 	       ? cv_unqualified (TREE_TYPE (object))
 	       : initialized_type (t));
   tree r = t;
-  bool is_consteval = false;
   if (VOID_TYPE_P (type))
     {
       if (!constexpr_dtor)
@@ -11704,8 +11692,6 @@ cxx_eval_outermost_constant_expr (tree t, bool allow_non_constant,
 	  tree fndecl = cp_get_callee_fndecl_nofold (x);
 	  if (fndecl == NULL_TREE || !DECL_IMMEDIATE_FUNCTION_P (fndecl))
 	    return t;
-	  else
-	    is_consteval = true;
 	  tree lam;
 	  if (manifestly_const_eval == mce_true
 	      && LAMBDA_FUNCTION_P (fndecl)
@@ -11723,8 +11709,6 @@ cxx_eval_outermost_constant_expr (tree t, bool allow_non_constant,
       if (TREE_CODE (x) == TARGET_EXPR)
 	x = TARGET_EXPR_INITIAL (x);
       tree fndecl = cp_get_callee_fndecl_nofold (x);
-      if (fndecl && DECL_IMMEDIATE_FUNCTION_P (fndecl))
-	is_consteval = true;
       /* Don't try to evaluate a std::vector constructor taking an integer, it
 	 will fail in the 'if (heap_var)' block below after doing all the work
 	 (c++/113835).  This will need adjustment if P3554 is accepted.  Note
@@ -11732,7 +11716,9 @@ cxx_eval_outermost_constant_expr (tree t, bool allow_non_constant,
 	 we don't shortcut all vector constructors.  */
       if (fndecl && DECL_CONSTRUCTOR_P (fndecl) && allow_non_constant
 	  && is_std_class (type, "vector") && call_expr_nargs (x) > 1
-	  && TREE_CODE (TREE_TYPE (get_nth_callarg (x, 1))) == INTEGER_TYPE)
+	  && (TREE_CODE (TREE_TYPE (get_nth_callarg (x, 1))) == INTEGER_TYPE
+	      || (TREE_CODE (TREE_TYPE (get_nth_callarg (x, 1)))
+		  == BITINT_TYPE)))
 	return t;
     }
   if (AGGREGATE_TYPE_P (type) || VECTOR_TYPE_P (type))
@@ -11917,28 +11903,6 @@ cxx_eval_outermost_constant_expr (tree t, bool allow_non_constant,
 	      non_constant_p = true;
 	    }
 	}
-    }
-
-  /* Check that immediate invocation does not return an expression referencing
-     any immediate function decls.  */
-  if (!non_constant_p && cxx_dialect >= cxx20)
-    if (tree immediate_fndecl
-	= cp_walk_tree_without_duplicates (&r, find_immediate_fndecl,
-					   NULL))
-    {
-      if (!allow_non_constant && !non_constant_p)
-	{
-	  if (is_consteval)
-	    error_at (cp_expr_loc_or_input_loc (t),
-		      "immediate evaluation returns address of immediate "
-		      "function %qD", immediate_fndecl);
-	  else
-	    error_at (cp_expr_loc_or_input_loc (t),
-		      "constant evaluation returns address of immediate "
-		      "function %qD", immediate_fndecl);
-	}
-      r = t;
-      non_constant_p = true;
     }
 
   if (!non_constant_p && !constexpr_dtor)

@@ -1045,6 +1045,7 @@ rtx aarch64_return_addr_rtx (void);
 rtx aarch64_return_addr (int, rtx);
 rtx aarch64_simd_gen_const_vector_dup (machine_mode, HOST_WIDE_INT);
 rtx aarch64_gen_shareable_zero (machine_mode);
+rtx aarch64_gen_shareable_ptrue (machine_mode, unsigned int, unsigned int);
 bool aarch64_split_simd_shift_p (rtx_insn *);
 bool aarch64_simd_mem_operand_p (rtx);
 bool aarch64_sve_ld1r_operand_p (rtx);
@@ -1076,6 +1077,7 @@ void aarch64_expand_epilogue (rtx_call_insn *);
 rtx aarch64_ptrue_all (unsigned int);
 opt_machine_mode aarch64_ptrue_all_mode (rtx);
 rtx aarch64_convert_sve_data_to_pred (rtx, rtx);
+rtx aarch64_simd_mask_to_pred (rtx, rtx &);
 rtx aarch64_expand_sve_dupq (rtx, machine_mode, rtx);
 void aarch64_expand_mov_immediate (rtx, rtx);
 rtx aarch64_stack_protect_canary_mem (machine_mode, rtx, aarch64_salt_type);
@@ -1167,8 +1169,10 @@ bool aarch64_gen_adjusted_ldpstp (rtx *, bool, machine_mode, RTX_CODE);
 void aarch64_finish_ldpstp_peephole (rtx *, bool,
 				     enum rtx_code = (enum rtx_code)0);
 
-void aarch64_expand_sve_vec_cmp_int (rtx, rtx_code, rtx, rtx);
-void aarch64_expand_sve_vec_cmp_float (rtx, rtx_code, rtx, rtx);
+void aarch64_expand_sve_vec_cmp_int (rtx, rtx_code, rtx, rtx,
+				     rtx = NULL_RTX);
+void aarch64_expand_sve_vec_cmp_float (rtx, rtx_code, rtx, rtx,
+				       rtx = NULL_RTX);
 
 bool aarch64_prepare_int_fma (rtx *, rtx_code);
 bool aarch64_prepare_sve_cond_int_fma (rtx *, rtx_code);
@@ -1265,6 +1269,9 @@ extern bool aarch64_classify_address (struct aarch64_address_info *, rtx,
 				      aarch64_addr_query_type = ADDR_QUERY_M);
 
 void aarch64_set_asm_isa_flags (aarch64_feature_flags);
+
+/* Generated from match.pd.  */
+extern bool gimple_active_extract_conversion (tree, tree *, tree (*) (tree));
 
 /* Defined in common/config/aarch64-common.cc.  */
 void aarch64_set_asm_isa_flags (gcc_options *, aarch64_feature_flags);

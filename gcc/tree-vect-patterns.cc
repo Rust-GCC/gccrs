@@ -695,18 +695,38 @@ vect_widened_op_tree (vec_info *vinfo, stmt_vec_info stmt_info, tree_code code,
 		 not treating this as a leaf operand.  */
 	      max_nops += 1;
 
-	      /* Recursively process the definition of the operand.  */
+	      /* Recursively process the definition of the operand.  Use a
+		 fresh inner_type initialized to NULL_TREE so the recursive
+		 call cannot clobber the common_type already established by
+		 an earlier outer operand.  Merge the result afterward using
+		 the same joust logic as for leaf operands.  */
 	      stmt_vec_info def_stmt_info
 		= vect_get_internal_def (vinfo, this_unprom->op);
 
+	      tree inner_type = NULL_TREE;
 	      nops = vect_widened_op_tree (vinfo, def_stmt_info, code,
 					   widened_code, shift_p, max_nops,
-					   this_unprom, common_type,
+					   this_unprom, &inner_type,
 					   subtype);
 	      if (nops == 0)
 		return 0;
 
 	      max_nops -= nops;
+
+	      if (i == 0)
+		*common_type = inner_type;
+	      else if (!vect_joust_widened_type (type, inner_type, common_type))
+		{
+		  if (subtype)
+		    {
+		      if (TYPE_PRECISION (inner_type)
+			  > TYPE_PRECISION (*common_type))
+			*common_type = inner_type;
+		      *subtype = optab_vector_mixed_sign;
+		    }
+		  else
+		    return 0;
+		}
 	    }
 	  else
 	    {
@@ -3317,11 +3337,14 @@ vect_recog_over_widening_pattern (vec_info *vinfo,
   tree new_type = build_nonstandard_integer_type (new_precision, unsigned_p);
 
   /* If we're truncating an operation, we need to make sure that we
-     don't introduce new undefined overflow.  The codes tested here are
+     don't introduce new signed overflow.  The codes tested here are
      a subset of those accepted by vect_truncatable_operation_p.  */
   tree op_type = new_type;
-  if (TYPE_OVERFLOW_UNDEFINED (new_type)
-      && (code == PLUS_EXPR || code == MINUS_EXPR || code == MULT_EXPR))
+  if (!TYPE_OVERFLOW_WRAPS (new_type)
+      && (code == PLUS_EXPR
+	  || code == MINUS_EXPR
+	  || code == MULT_EXPR
+	  || code == NEGATE_EXPR))
     op_type = build_nonstandard_integer_type (new_precision, true);
 
   tree new_vectype = get_vectype_for_scalar_type (vinfo, new_type);
@@ -3524,6 +3547,13 @@ vect_recog_mulhs_pattern (vec_info *vinfo,
       (target_precision, TYPE_UNSIGNED (new_type));
 
   unsigned mult_precision = TYPE_PRECISION (new_type);
+
+  /* The internal functions return the high half of the full product of
+     two MULT_PRECISION-bit values.  That is the shifted result only if
+     the product is computed in a type of exactly twice that width.  */
+  if (TYPE_PRECISION (lhs_type) != 2 * mult_precision)
+    return NULL;
+
   internal_fn ifn;
   /* Check that the scaling factor is expected.  Instead of
      target_precision, we should use the one that we actually
@@ -3648,7 +3678,7 @@ vect_recog_average_pattern (vec_info *vinfo,
      replacing 2N RSHIFT_EXPRs and N VEC_PACK_*s with N IFN_AVG_*s.  */
   internal_fn ifn = IFN_AVG_FLOOR;
   vect_unpromoted_value unprom[3];
-  tree new_type;
+  tree new_type = NULL_TREE;
   unsigned int nops = vect_widened_op_tree (vinfo, plus_stmt_info, PLUS_EXPR,
 					    IFN_VEC_WIDEN_PLUS, false, 3,
 					    unprom, &new_type);
@@ -6522,6 +6552,14 @@ vect_recog_mask_conversion_pattern (vec_info *vinfo,
       internal_fn ifn = gimple_call_internal_fn (last_stmt);
       int mask_argno = internal_fn_mask_index (ifn);
       if (mask_argno < 0)
+	return NULL;
+
+      /* These calls reduce a vector mask to one scalar value.  The mask
+	 cannot be converted using the scalar result's vector type.  */
+      if (ifn == IFN_COND_COUNT_ACTIVE
+	  || ifn == IFN_COND_LEN_COUNT_ACTIVE
+	  || ifn == IFN_COND_INDEX_FIRST_ACTIVE
+	  || ifn == IFN_COND_LEN_INDEX_FIRST_ACTIVE)
 	return NULL;
 
       bool store_p = internal_store_fn_p (ifn);
