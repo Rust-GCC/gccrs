@@ -540,7 +540,7 @@ ExprStmtBuilder::visit (HIR::ReturnExpr &ret)
 void
 ExprStmtBuilder::visit (HIR::UnsafeBlockExpr &expr)
 {
-  rust_sorry_at (expr.get_locus (), "unsafe blocks are not supported");
+  expr.get_block_expr ().accept_vis (*this);
 }
 
 void
