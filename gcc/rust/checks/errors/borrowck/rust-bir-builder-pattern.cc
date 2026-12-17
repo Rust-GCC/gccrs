@@ -210,12 +210,11 @@ PatternBindingBuilder::visit_tuple_fields (
 	return ty->as<TyTy::TupleType> ()->get_fields ().at (index).get_tyty ();
       });
 
-      regions = regions.transform ([&] (FreeRegions regs) {
-	return bind_regions (Resolver::TypeCheckContext::get ()
-			       ->get_variance_analysis_ctx ()
-			       .query_type_regions (type),
-			     regs);
-      });
+      if (regions.has_regions ())
+	regions = bind_regions (Resolver::TypeCheckContext::get ()
+				  ->get_variance_analysis_ctx ()
+				  .query_type_regions (type),
+				regions);
 
       item->accept_vis (*this);
       index++;
@@ -267,12 +266,11 @@ PatternBindingBuilder::visit (HIR::TupleStructPattern &pattern)
 
   auto type = lookup_type (pattern);
 
-  regions = regions.transform ([&] (FreeRegions regs) {
-    return bind_regions (Resolver::TypeCheckContext::get ()
-			   ->get_variance_analysis_ctx ()
-			   .query_type_regions (type),
-			 regs);
-  });
+  if (regions.has_regions ())
+    regions = bind_regions (Resolver::TypeCheckContext::get ()
+			      ->get_variance_analysis_ctx ()
+			      .query_type_regions (type),
+			    regions);
 
   size_t index = 0;
   switch (pattern.get_items ().get_item_type ())
