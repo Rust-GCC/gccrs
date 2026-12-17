@@ -2070,7 +2070,7 @@ UnifyRules::expect_dyn (TyTy::DynamicObjectType *ltype, TyTy::BaseType *rtype)
 	    return unify_error_type_node ();
 	  }
 
-	if (!ltype->bounds_compatible (type, locus, true))
+	if (!ltype->bounds_compatible (type, locus, emit_error))
 	  {
 	    return unify_error_type_node ();
 	  }
