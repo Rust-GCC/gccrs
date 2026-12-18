@@ -2,10 +2,9 @@
 #include "rust-ast-fragment.h"
 #include "rust-macro-builtins.h"
 #include "rust-macro-builtins-helpers.h"
-#include "stdbackport/expected"
+#include "rust-system.h"
 #include "rust-macro-invoc-lexer.h"
 #include "rust/ast/nodes/rust-expr.h"
-#include "system.h"
 namespace Rust {
 
 enum InlineAsmParseError

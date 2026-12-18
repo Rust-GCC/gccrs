@@ -18,7 +18,6 @@
 
 #include "rust-hir-expr.h"
 #include "rust-hir-map.h"
-#include "stdbackport/optional"
 #include "rust-operators.h"
 #include "rust-hir-stmt.h"
 

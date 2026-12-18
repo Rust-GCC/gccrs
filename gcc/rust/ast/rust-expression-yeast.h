@@ -20,8 +20,6 @@
 #define RUST_EXPRESSION_YEAST
 
 #include "rust-system.h"
-#include "stdbackport/optional"
-
 #include "rust-ast-pointer-visitor.h"
 #include "rust-ast.h"
 #include "rust-desugar-question-mark.h"

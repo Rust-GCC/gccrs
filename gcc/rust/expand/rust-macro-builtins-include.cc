@@ -21,7 +21,6 @@
 #include "rust-macro-builtins.h"
 #include "rust-macro-builtins-helpers.h"
 #include "rust-session-manager.h"
-#include "stdbackport/optional"
 namespace Rust {
 /* Expand builtin macro include_bytes!("filename"), which includes the contents
 of the given file as reference to a byte array. Yields an expression of type

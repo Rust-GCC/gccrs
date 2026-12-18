@@ -19,7 +19,7 @@
 #ifndef RUST_TOPLEVEL_NAME_RESOLVER_2_0_H
 #define RUST_TOPLEVEL_NAME_RESOLVER_2_0_H
 
-#include "stdbackport/optional"
+#include "rust-system.h"
 #include "rust-ast-visitor.h"
 #include "rust-ast.h"
 #include "rust-item.h"
