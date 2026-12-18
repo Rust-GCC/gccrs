@@ -56,7 +56,8 @@ runs:
                   build-essential \
                   gcc-multilib \
                   g++-multilib \
-                  dejagnu;
+                  dejagnu \
+                  upx-ucl;
       shell: bash
 
     - uses: dtolnay/rust-toolchain@stable
@@ -90,6 +91,15 @@ runs:
       with:
         key: ce-tar-gcc-${{ inputs.use-old-gcc }}
         path: ~/gcc-${{ inputs.use-old-gcc }}/
+
+    - name: Unpack gcc ${{ inputs.use-old-gcc }}
+      if: inputs.use-old-gcc != ''
+      shell: bash
+      run: |
+        # These binaries are UPX packed, and the UPX stub crashes at random on
+        # some runners (AMD EPYC 9V45).  Unpacking them avoids running it.
+        find ~/gcc-${{ inputs.use-old-gcc }} -type f -perm -u+x \
+          -exec sh -c 'upx -t -q "$1" > /dev/null 2>&1 && upx -d -q "$1"' _ {} \;
 
     - name: Configure GCC
       shell: bash
