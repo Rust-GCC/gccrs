@@ -32,8 +32,6 @@
 #include "coretypes.h"
 #include "options.h"
 
-#include "stdbackport/optional"
-
 namespace Rust {
 // parser forward decl
 template <typename ManagedTokenSource> class Parser;

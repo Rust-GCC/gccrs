@@ -20,7 +20,7 @@
 #include "rust-macro-builtins.h"
 #include "rust-macro-builtins-helpers.h"
 #include "rust-ast-builder.h"
-#include "stdbackport/optional"
+#include "rust-system.h"
 #include "rust-ast-collector.h"
 
 namespace Rust {

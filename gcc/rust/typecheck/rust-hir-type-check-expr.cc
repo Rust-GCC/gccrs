@@ -17,7 +17,6 @@
 // <http://www.gnu.org/licenses/>.
 
 #include "rust-system.h"
-#include "stdbackport/optional"
 
 #include "rust-common.h"
 #include "rust-diagnostics.h"

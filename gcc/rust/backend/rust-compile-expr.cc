@@ -18,7 +18,6 @@
 
 #include "rust-compile-expr.h"
 #include "line-map.h"
-#include "stdbackport/optional"
 #include "rust-backend.h"
 #include "rust-compile-context.h"
 #include "rust-compile-type.h"

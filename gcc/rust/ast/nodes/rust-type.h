@@ -19,7 +19,7 @@
 #ifndef RUST_AST_TYPE_H
 #define RUST_AST_TYPE_H
 
-#include "stdbackport/optional"
+#include "rust-system.h"
 #include "rust-ast.h"
 #include "rust-expr.h"
 #include "rust-path.h"

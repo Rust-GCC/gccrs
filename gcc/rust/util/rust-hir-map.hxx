@@ -17,7 +17,6 @@
 // <http://www.gnu.org/licenses/>.
 
 #include "rust-hir-map.h"
-#include "stdbackport/optional"
 
 namespace Rust {
 namespace Analysis {

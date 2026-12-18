@@ -30,7 +30,6 @@
 #include "fold-const.h"
 #include "stringpool.h"
 #include "stor-layout.h"
-#include "stdbackport/optional"
 #include "varasm.h"
 #include "tree-iterator.h"
 #include "tm.h"

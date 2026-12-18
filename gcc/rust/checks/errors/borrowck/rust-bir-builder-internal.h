@@ -20,7 +20,6 @@
 #define RUST_BIR_BUILDER_INTERNAL_H
 
 #include "rust-system.h"
-#include "stdbackport/optional"
 #include "rust-bir-place.h"
 #include "rust-hir-expr.h"
 #include "rust-hir-item.h"

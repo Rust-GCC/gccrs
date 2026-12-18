@@ -19,7 +19,6 @@
 #ifndef RUST_AST_STATEMENT_H
 #define RUST_AST_STATEMENT_H
 
-#include "stdbackport/optional"
 #include "rust-ast.h"
 #include "rust-path.h"
 #include "rust-expr.h"
