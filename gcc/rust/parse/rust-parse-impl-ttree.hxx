@@ -22,7 +22,6 @@
 
 #include "rust-parse.h"
 #include "rust-parse-error.h"
-#include "stdbackport/expected"
 
 namespace Rust {
 
@@ -62,7 +61,8 @@ Parser<ManagedTokenSource>::parse_token_tree ()
 			"non-delimiter tokens"));
 
       lexer.skip_token ();
-      return gcc::unexpected<Parse::Error::Node> (Parse::Error::Node::MALFORMED);
+      return gcc::unexpected<Parse::Error::Node> (
+	Parse::Error::Node::MALFORMED);
     default:
       // parse token itself as TokenTree
       lexer.skip_token ();
@@ -100,7 +100,8 @@ Parser<ManagedTokenSource>::parse_delim_token_tree ()
 			"delimited token tree)",
 			t->get_token_description ()));
 
-      return gcc::unexpected<Parse::Error::Node> (Parse::Error::Node::MALFORMED);
+      return gcc::unexpected<Parse::Error::Node> (
+	Parse::Error::Node::MALFORMED);
     }
 
   // parse actual token tree vector - 0 or more
@@ -152,7 +153,8 @@ Parser<ManagedTokenSource>::parse_delim_token_tree ()
 		      : (delim_type == AST::SQUARE ? "]" : "}")));
       add_error (std::move (error));
 
-      return gcc::unexpected<Parse::Error::Node> (Parse::Error::Node::MALFORMED);
+      return gcc::unexpected<Parse::Error::Node> (
+	Parse::Error::Node::MALFORMED);
     }
 }
 

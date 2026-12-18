@@ -20,7 +20,6 @@
 #define RUST_FMT_H
 
 #include "rust-system.h"
-#include "stdbackport/optional"
 
 // PR122498 "rust-enabled bootstrap is broken after r16-4897"
 #pragma GCC diagnostic warning "-Warray-bounds"

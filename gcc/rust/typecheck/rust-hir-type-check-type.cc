@@ -19,7 +19,6 @@
 #include "rust-hir-type-check-type.h"
 #include "options.h"
 #include "rich-location.h"
-#include "stdbackport/optional"
 #include "rust-hir-map.h"
 #include "rust-hir-trait-resolve.h"
 #include "rust-hir-type-check-expr.h"

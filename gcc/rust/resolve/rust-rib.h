@@ -21,8 +21,6 @@
 
 #include "rust-system.h"
 #include "rust-ast.h"
-#include "stdbackport/optional"
-#include "stdbackport/expected"
 
 namespace Rust {
 namespace Resolver2_0 {

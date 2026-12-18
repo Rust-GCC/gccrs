@@ -20,7 +20,6 @@
 #define RUST_BIR_BASE_H
 
 #include "rust-system.h"
-#include "stdbackport/optional"
 
 #include "rust-bir-place.h"
 #include "rust-bir-visitor.h"

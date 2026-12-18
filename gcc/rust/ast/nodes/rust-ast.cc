@@ -18,7 +18,6 @@ along with GCC; see the file COPYING3.  If not see
 <http://www.gnu.org/licenses/>.  */
 
 #include "rust-ast.h"
-#include "stdbackport/optional"
 #include "rust-builtin-ast-nodes.h"
 #include "rust-common.h"
 #include "rust-expr.h"

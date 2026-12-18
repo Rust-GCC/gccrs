@@ -17,7 +17,6 @@
 // <http://www.gnu.org/licenses/>.
 
 #include "rust-system.h"
-#include "stdbackport/optional"
 
 #ifndef BIMAP_H
 #define BIMAP_H

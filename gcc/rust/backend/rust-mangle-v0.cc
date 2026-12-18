@@ -17,7 +17,6 @@
 // <http://www.gnu.org/licenses/>.
 
 #include "rust-mangle.h"
-#include "stdbackport/optional"
 #include "rust-base62.h"
 #include "rust-diagnostics.h"
 #include "rust-system.h"

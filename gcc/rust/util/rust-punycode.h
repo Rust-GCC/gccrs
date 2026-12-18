@@ -20,7 +20,7 @@
 #define RUST_PUNYCODE_H
 
 #include "rust-unicode.h"
-#include "stdbackport/optional"
+#include "rust-system.h"
 
 namespace Rust {
 

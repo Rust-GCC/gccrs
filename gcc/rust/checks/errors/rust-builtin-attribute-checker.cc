@@ -17,7 +17,7 @@
 // <http://www.gnu.org/licenses/>.
 
 #include "rust-builtin-attribute-checker.h"
-#include "stdbackport/optional"
+#include "rust-system.h"
 #include "rust-attributes.h"
 #include "rust-attribute-values.h"
 #include "rust-session-manager.h"

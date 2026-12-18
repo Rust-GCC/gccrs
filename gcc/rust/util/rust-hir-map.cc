@@ -17,7 +17,7 @@
 // <http://www.gnu.org/licenses/>.
 
 #include "rust-hir-map.h"
-#include "stdbackport/optional"
+#include "rust-system.h"
 #include "rust-ast-full.h"
 #include "rust-ast.h"
 #include "rust-diagnostics.h"

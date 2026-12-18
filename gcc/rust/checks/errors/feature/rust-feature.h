@@ -20,7 +20,6 @@
 #define RUST_FEATURE_H
 
 #include "rust-system.h"
-#include "stdbackport/optional"
 
 #include "rust-edition.h"
 

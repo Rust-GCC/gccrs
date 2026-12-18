@@ -17,7 +17,6 @@
 // <http://www.gnu.org/licenses/>.
 
 #include "rust-hir-stmt.h"
-#include "stdbackport/optional"
 #include "rust-system.h"
 
 namespace Rust {

@@ -18,7 +18,6 @@
 
 #include "rust-system.h"
 #include "rust-operators.h"
-#include "stdbackport/optional"
 #include "bi-map.h"
 
 #ifndef RUST_LANG_ITEM_H

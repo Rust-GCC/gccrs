@@ -23,8 +23,6 @@
 #include "rust-rib.h"
 #include "rust-ast.h"
 #include "rust-path.h"
-#include "stdbackport/optional"
-#include "stdbackport/expected"
 #include "rust-name-resolution.h"
 #include "rust-unwrap-segment.h"
 
