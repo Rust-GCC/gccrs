@@ -19,10 +19,10 @@
 #ifndef RUST_LEX_H
 #define RUST_LEX_H
 
+#include "rust-system.h"
 #include "rust-linemap.h"
 #include "rust-buffered-queue.h"
 #include "rust-token.h"
-#include "stdbackport/optional"
 #include "selftest.h"
 #include "rust-input-source.h"
 

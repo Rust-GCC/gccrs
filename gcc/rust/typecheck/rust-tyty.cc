@@ -30,7 +30,6 @@
 #include "rust-hir-type-check.h"
 #include "tree-pretty-print.h"
 
-#include "stdbackport/optional"
 #include "options.h"
 #include "tree.h"
 #include "fold-const.h"
@@ -1931,7 +1930,7 @@ VariantDef::clone () const
 
   auto &&discriminant_opt = has_discriminant ()
 			      ? gcc::optional<std::unique_ptr<HIR::Expr>> (
-				get_discriminant ().clone_expr ())
+				  get_discriminant ().clone_expr ())
 			      : gcc::nullopt;
 
   return new VariantDef (id, defid, identifier, ident, type,
@@ -1947,7 +1946,7 @@ VariantDef::monomorphized_clone () const
 
   auto discriminant_opt = has_discriminant ()
 			    ? gcc::optional<std::unique_ptr<HIR::Expr>> (
-			      get_discriminant ().clone_expr ())
+				get_discriminant ().clone_expr ())
 			    : gcc::nullopt;
 
   return new VariantDef (id, defid, identifier, ident, type,

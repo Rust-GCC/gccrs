@@ -17,7 +17,6 @@
 // <http://www.gnu.org/licenses/>.
 
 #include "rust-system.h"
-#include "stdbackport/expected"
 
 #include "rust-macro-builtins-asm.h"
 #include "rust-ast-fragment.h"

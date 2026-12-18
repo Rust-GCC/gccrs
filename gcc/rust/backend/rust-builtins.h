@@ -24,8 +24,6 @@
 #include "langhooks.h"
 #include "tree.h"
 #include "selftest.h"
-#include "stdbackport/expected"
-#include "stdbackport/optional"
 #include "util/rust-ggc.h"
 #include "rust-diagnostics.h"
 

@@ -20,7 +20,6 @@
 #define RUST_COMPILE_EXPR
 
 #include "rust-system.h"
-#include "stdbackport/optional"
 
 #include "rust-compile-base.h"
 #include "rust-gcc.h"

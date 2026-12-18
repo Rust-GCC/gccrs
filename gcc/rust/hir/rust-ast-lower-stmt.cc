@@ -17,7 +17,6 @@
 // <http://www.gnu.org/licenses/>.
 
 #include "rust-system.h"
-#include "stdbackport/optional"
 
 #include "rust-ast-lower-item.h"
 #include "rust-ast-lower-stmt.h"

@@ -20,7 +20,6 @@
 #define RUST_FMT_H
 
 #include "rust-system.h"
-#include "stdbackport/optional"
 
 // PR122498 "rust-enabled bootstrap is broken after r16-4897"
 #pragma GCC diagnostic warning "-Warray-bounds"
@@ -423,8 +422,8 @@ struct Pieces
 private:
   Pieces (std::string str, ffi::FFIVec<ffi::Piece> pieces)
     : data (
-      std::make_shared<decltype (data)::element_type> (std::move (str),
-						       std::move (pieces)))
+	std::make_shared<decltype (data)::element_type> (std::move (str),
+							 std::move (pieces)))
   {}
 
   // makes copying simpler
