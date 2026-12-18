@@ -17,7 +17,7 @@
 // <http://www.gnu.org/licenses/>.
 
 #include "rust-hir-type-check-item.h"
-#include "stdbackport/optional"
+#include "rust-system.h"
 #include "rust-canonical-path.h"
 #include "rust-compile-type.h"
 #include "rust-diagnostics.h"

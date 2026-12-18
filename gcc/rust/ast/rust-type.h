@@ -19,7 +19,7 @@
 #ifndef RUST_AST_TYPE_H
 #define RUST_AST_TYPE_H
 
-#include "stdbackport/optional"
+#include "rust-system.h"
 #include "rust-ast.h"
 #include "rust-expr.h"
 #include "rust-path.h"
@@ -699,13 +699,14 @@ protected:
   }
   ReferenceType *reconstruct_impl () const override
   {
-    return new ReferenceType (has_mut, type->reconstruct (), locus,
-			      // TODO: Improve this - it's ugly!
-			      has_lifetime () ? gcc::make_optional<Lifetime> (
-				lifetime->get_lifetime_type (),
-				lifetime->get_lifetime_name (),
-				lifetime->get_locus ())
-					      : gcc::nullopt);
+    return new ReferenceType (
+      has_mut, type->reconstruct (), locus,
+      // TODO: Improve this - it's ugly!
+      has_lifetime ()
+	? gcc::make_optional<Lifetime> (lifetime->get_lifetime_type (),
+					lifetime->get_lifetime_name (),
+					lifetime->get_locus ())
+	: gcc::nullopt);
   }
 
   Type::Kind get_type_kind () const override { return Type::Kind::Reference; }

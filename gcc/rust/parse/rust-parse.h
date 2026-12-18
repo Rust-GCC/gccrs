@@ -17,6 +17,7 @@ along with GCC; see the file COPYING3.  If not see
 #ifndef RUST_PARSE_H
 #define RUST_PARSE_H
 
+#include "rust-system.h"
 #include "rust-ast.h"
 #include "rust-item.h"
 #include "rust-lex.h"
@@ -28,7 +29,6 @@ along with GCC; see the file COPYING3.  If not see
 #include "rust-feature-store.h"
 #include "rust-session-manager.h"
 
-#include "stdbackport/expected"
 #include "options.h"
 
 namespace Rust {

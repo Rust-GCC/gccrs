@@ -18,7 +18,6 @@
 
 #include "rust-hir-expr.h"
 #include "rust-hir-map.h"
-#include "stdbackport/optional"
 #include "rust-operators.h"
 #include "rust-hir-stmt.h"
 
@@ -530,10 +529,11 @@ StructExprStructFields::StructExprStructFields (
 StructExprStructFields::StructExprStructFields (
   StructExprStructFields const &other)
   : StructExprStruct (other),
-    struct_base (other.has_struct_base ()
-		   ? gcc::optional<std::unique_ptr<StructBase>> (
-		     std::make_unique<StructBase> (*other.struct_base.value ()))
-		   : gcc::nullopt),
+    struct_base (
+      other.has_struct_base ()
+	? gcc::optional<std::unique_ptr<StructBase>> (
+	    std::make_unique<StructBase> (*other.struct_base.value ()))
+	: gcc::nullopt),
     union_index (other.union_index)
 {
   fields.reserve (other.fields.size ());
@@ -545,10 +545,11 @@ StructExprStructFields &
 StructExprStructFields::operator= (StructExprStructFields const &other)
 {
   StructExprStruct::operator= (other);
-  struct_base = other.has_struct_base ()
-		  ? gcc::optional<std::unique_ptr<StructBase>> (
-		    std::make_unique<StructBase> (*other.struct_base.value ()))
-		  : gcc::nullopt;
+  struct_base
+    = other.has_struct_base ()
+	? gcc::optional<std::unique_ptr<StructBase>> (
+	    std::make_unique<StructBase> (*other.struct_base.value ()))
+	: gcc::nullopt;
   union_index = other.union_index;
 
   fields.reserve (other.fields.size ());

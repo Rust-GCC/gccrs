@@ -19,7 +19,6 @@
 #ifndef RUST_UNICODE_H
 #define RUST_UNICODE_H
 
-#include "stdbackport/optional"
 #include "rust-system.h"
 #include "rust-input-source.h"
 

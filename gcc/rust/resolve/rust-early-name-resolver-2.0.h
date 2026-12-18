@@ -20,7 +20,6 @@
 #define RUST_EARLY_NAME_RESOLVER_2_0_H
 
 #include "rust-system.h"
-#include "stdbackport/optional"
 
 #include "rust-ast.h"
 #include "rust-ast-visitor.h"

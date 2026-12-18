@@ -22,7 +22,6 @@
  * for virtually all AST-related functionality. */
 
 #include "rust-system.h"
-#include "stdbackport/optional"
 
 #include "rust-ast.h"
 #include "rust-hir-map.h"

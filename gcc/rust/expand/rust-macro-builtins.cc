@@ -17,8 +17,6 @@
 // <http://www.gnu.org/licenses/>.
 
 #include "rust-system.h"
-#include "stdbackport/expected"
-#include "stdbackport/optional"
 
 #include "libproc_macro_internal/tokenstream.h"
 #include "rust-ast-full-decls.h"

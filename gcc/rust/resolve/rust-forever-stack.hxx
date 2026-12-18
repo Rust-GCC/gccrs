@@ -16,14 +16,13 @@
 // along with GCC; see the file COPYING3.  If not see
 // <http://www.gnu.org/licenses/>.
 
-#include "stdbackport/expected"
+#include "rust-system.h"
 #include "rust-ast.h"
 #include "rust-diagnostics.h"
 #include "rust-forever-stack.h"
 #include "rust-edition.h"
 #include "rust-rib.h"
 #include "rust-unwrap-segment.h"
-#include "stdbackport/optional"
 
 namespace Rust {
 namespace Resolver2_0 {

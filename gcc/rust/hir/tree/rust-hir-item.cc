@@ -19,7 +19,6 @@
 #include "rust-hir-item.h"
 #include "rust-attribute-values.h"
 #include "rust-attributes.h"
-#include "stdbackport/optional"
 
 namespace Rust {
 namespace HIR {
