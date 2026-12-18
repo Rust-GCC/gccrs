@@ -20,7 +20,6 @@
 #define RUST_TYTY
 
 #include "rust-system.h"
-#include "stdbackport/optional"
 
 #include "rust-hir-map.h"
 #include "rust-common.h"

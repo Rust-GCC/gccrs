@@ -23,7 +23,7 @@
 #include "rust-parse.h"
 #include "rust-parse-error.h"
 #include "rust-attribute-values.h"
-#include "stdbackport/expected"
+#include "rust-system.h"
 
 namespace Rust {
 
@@ -284,7 +284,7 @@ Parser<ManagedTokenSource>::parse_attr_input ()
 	  new AST::DelimTokenTree (dtoken_tree.value ()));
 
 	return gcc::expected<std::unique_ptr<AST::AttrInput>,
-			    Parse::Error::AttrInput>{std::move (input_tree)};
+			     Parse::Error::AttrInput>{std::move (input_tree)};
       }
     case EQUAL:
       {
@@ -356,7 +356,7 @@ Parser<ManagedTokenSource>::parse_attr_input ()
 	// FIXME: shouldn't a skip token be required here?
 
 	return gcc::expected<std::unique_ptr<AST::AttrInput>,
-			    Parse::Error::AttrInput>{
+			     Parse::Error::AttrInput>{
 	  std::move (attr_input_lit)};
       }
       break;

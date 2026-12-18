@@ -67,6 +67,8 @@
 #include "system.h"
 #include "ansidecl.h"
 #include "coretypes.h"
+#include "stdbackport/optional"
+#include "stdbackport/expected"
 
 #include "diagnostic-core.h" /* For error_at and friends.  */
 #include "intl.h"	     /* For _().  */
