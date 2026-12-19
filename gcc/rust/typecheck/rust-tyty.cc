@@ -30,7 +30,7 @@
 #include "rust-hir-type-check.h"
 #include "tree-pretty-print.h"
 
-#include "stdbackport/optional"
+#include "rust-optional.h"
 #include "options.h"
 #include "tree.h"
 #include "fold-const.h"

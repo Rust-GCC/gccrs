@@ -17,7 +17,7 @@
 // <http://www.gnu.org/licenses/>.
 
 #include "rust-ast-builder.h"
-#include "stdbackport/optional"
+#include "rust-optional.h"
 #include "rust-ast.h"
 #include "rust-common.h"
 #include "rust-expr.h"

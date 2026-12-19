@@ -20,7 +20,7 @@
 #define RUST_HIR_MAP_H
 
 #include "rust-system.h"
-#include "stdbackport/optional"
+#include "rust-optional.h"
 #include "rust-feature-stability.h"
 #include "rust-location.h"
 #include "rust-mapping-common.h"

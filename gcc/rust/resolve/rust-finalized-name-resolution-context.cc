@@ -17,8 +17,8 @@
 // <http://www.gnu.org/licenses/>.
 
 #include "rust-finalized-name-resolution-context.h"
-#include "stdbackport/expected"
-#include "stdbackport/optional"
+#include "rust-expected.h"
+#include "rust-optional.h"
 #include "rust-forever-stack.h"
 
 namespace Rust {

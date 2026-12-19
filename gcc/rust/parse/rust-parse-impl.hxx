@@ -38,8 +38,8 @@
 #include "rust-parse-error.h"
 
 #include "rust-system.h"
-#include "stdbackport/optional"
-#include "stdbackport/expected"
+#include "rust-optional.h"
+#include "rust-expected.h"
 
 namespace Rust {
 

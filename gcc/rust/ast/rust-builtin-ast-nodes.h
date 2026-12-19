@@ -21,7 +21,7 @@
 
 #include "rust-system.h"
 #include "line-map.h"
-#include "stdbackport/optional"
+#include "rust-optional.h"
 #include "rust-ast.h"
 #include "rust-fmt.h"
 

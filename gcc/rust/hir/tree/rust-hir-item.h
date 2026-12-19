@@ -20,7 +20,7 @@
 #define RUST_HIR_ITEM_H
 
 #include "rust-system.h"
-#include "stdbackport/optional"
+#include "rust-optional.h"
 #include "rust-abi.h"
 #include "rust-hir-stmt.h"
 #include "rust-common.h"

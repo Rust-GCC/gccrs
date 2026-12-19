@@ -24,7 +24,7 @@
 #include "rust-hir-type-check.h"
 #include "rust-system.h"
 #include "rust-tyty.h"
-#include "stdbackport/optional"
+#include "rust-optional.h"
 #include "rust-hir-visitor.h"
 #include "rust-finalized-name-resolution-context.h"
 

@@ -21,7 +21,7 @@
 
 #include "rust-system.h"
 #include "rust-unicode.h"
-#include "stdbackport/optional"
+#include "rust-optional.h"
 #include "selftest.h"
 
 namespace Rust {

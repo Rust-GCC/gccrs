@@ -20,7 +20,7 @@
 #define RUST_EXPAND_FORMAT_ARGS_H
 
 #include "rust-system.h"
-#include "stdbackport/optional"
+#include "rust-optional.h"
 
 #include "rust-ast-fragment.h"
 

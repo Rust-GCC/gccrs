@@ -18,7 +18,7 @@
 
 #include "rust-input-source.h"
 #include "rust-system.h"
-#include "stdbackport/optional"
+#include "rust-optional.h"
 #include "selftest.h"
 #include "rust-lex.h"
 #include "rust-unicode.h"

@@ -21,7 +21,7 @@
 
 #include "rust-autoderef.h"
 #include "rust-hir-type-check.h"
-#include "stdbackport/expected"
+#include "rust-expected.h"
 
 namespace Rust {
 namespace Resolver {

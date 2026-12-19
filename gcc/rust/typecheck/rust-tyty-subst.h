@@ -24,7 +24,7 @@
 #include "rust-hir-full-decls.h"
 #include "rust-tyty-region.h"
 #include "rust-ast.h"
-#include "stdbackport/optional"
+#include "rust-optional.h"
 
 namespace Rust {
 namespace TyTy {

@@ -28,7 +28,7 @@
 #include "rust-diagnostics.h"
 #include "util/rust-operators.h"
 #include "util/rust-ggc.h"
-#include "stdbackport/optional"
+#include "util/rust-optional.h"
 #include "tree.h"
 #include "rust-gcc.h"
 

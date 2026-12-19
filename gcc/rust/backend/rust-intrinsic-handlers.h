@@ -20,8 +20,7 @@
 #define RUST_INTRINSIC_HANDLERS_H
 
 #include "rust-system.h"
-#include "stdbackport/optional"
-
+#include "rust-optional.h"
 #include "rust-compile-context.h"
 #include "rust-gcc.h"
 #include "rust-hir-map.h"

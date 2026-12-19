@@ -20,7 +20,7 @@
 #define RUST_MACRO_EXPAND_H
 
 #include "rust-system.h"
-#include "stdbackport/optional"
+#include "rust-optional.h"
 #include "rust-ast-fragment.h"
 #include "rust-buffered-queue.h"
 #include "rust-parse.h"

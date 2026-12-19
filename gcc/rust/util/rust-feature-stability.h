@@ -20,7 +20,7 @@
 #define RUST_FEATURE_STABILITY_H
 
 #include "rust-system.h"
-#include "stdbackport/optional"
+#include "rust-optional.h"
 #include "rust-attribute-values.h"
 
 namespace Rust {

@@ -21,7 +21,7 @@
 
 #include "rust-system.h"
 #include "rust-imports.h"
-#include "stdbackport/optional"
+#include "rust-optional.h"
 
 namespace Rust {
 namespace Imports {

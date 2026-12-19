@@ -1,9 +1,7 @@
 #ifndef RUST_AST_EXPR_H
 #define RUST_AST_EXPR_H
 
-#include "rust-system.h"
-#include "stdbackport/optional"
-
+#include "rust-optional.h"
 #include "rust-ast.h"
 #include "rust-common.h"
 #include "rust-path.h"

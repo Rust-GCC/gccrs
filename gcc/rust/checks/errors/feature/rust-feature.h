@@ -19,8 +19,7 @@
 #ifndef RUST_FEATURE_H
 #define RUST_FEATURE_H
 
-#include "rust-system.h"
-#include "stdbackport/optional"
+#include "rust-optional.h"
 
 #include "rust-edition.h"
 

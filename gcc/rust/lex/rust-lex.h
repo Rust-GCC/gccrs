@@ -22,7 +22,7 @@
 #include "rust-linemap.h"
 #include "rust-buffered-queue.h"
 #include "rust-token.h"
-#include "stdbackport/optional"
+#include "rust-optional.h"
 #include "selftest.h"
 #include "rust-input-source.h"
 

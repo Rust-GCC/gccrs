@@ -28,7 +28,7 @@ along with GCC; see the file COPYING3.  If not see
 #include "rust-feature-store.h"
 #include "rust-session-manager.h"
 
-#include "stdbackport/expected"
+#include "rust-expected.h"
 #include "options.h"
 
 namespace Rust {

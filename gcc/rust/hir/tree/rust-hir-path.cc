@@ -17,7 +17,7 @@
 // <http://www.gnu.org/licenses/>.
 
 #include "rust-hir-path.h"
-#include "stdbackport/optional"
+#include "rust-optional.h"
 #include "rust-hir-bound.h"
 
 namespace Rust {

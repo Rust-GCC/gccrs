@@ -19,7 +19,7 @@
 #define RUST_ATTRIBUTES_H
 
 #include "rust-ast.h"
-#include "stdbackport/optional"
+#include "rust-optional.h"
 
 namespace Rust {
 namespace Analysis {

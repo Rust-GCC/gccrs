@@ -32,7 +32,7 @@
 #include "coretypes.h"
 #include "options.h"
 
-#include "stdbackport/optional"
+#include "rust-optional.h"
 
 namespace Rust {
 // parser forward decl

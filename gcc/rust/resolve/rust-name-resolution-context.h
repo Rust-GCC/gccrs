@@ -20,7 +20,7 @@
 #define RUST_NAME_RESOLVER_2_0_CTX_H
 
 #include "rust-system.h"
-#include "stdbackport/optional"
+#include "rust-optional.h"
 
 #include "rust-forever-stack.h"
 #include "rust-hir-map.h"

@@ -20,7 +20,7 @@
 #define RUST_RESOLVE_BUILTINS_H
 
 #include "rust-system.h"
-#include "stdbackport/optional"
+#include "rust-optional.h"
 #include "rust-ast.h"
 
 namespace Rust {

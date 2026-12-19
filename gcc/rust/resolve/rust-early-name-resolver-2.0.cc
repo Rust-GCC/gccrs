@@ -17,7 +17,7 @@
 // <http://www.gnu.org/licenses/>.
 
 #include "rust-system.h"
-#include "stdbackport/optional"
+#include "rust-optional.h"
 
 #include "rust-early-name-resolver-2.0.h"
 #include "options.h"

@@ -23,7 +23,7 @@
 #include "rust-parse.h"
 #include "rust-parse-error.h"
 #include "rust-attribute-values.h"
-#include "stdbackport/expected"
+#include "rust-expected.h"
 
 namespace Rust {
 

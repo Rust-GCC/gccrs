@@ -19,7 +19,7 @@
 #ifndef RUST_PARSE_ERROR_H
 #define RUST_PARSE_ERROR_H
 
-#include "stdbackport/expected"
+#include "rust-expected.h"
 #include "rust-ast.h"
 #include "rust-parse-utils.h"
 

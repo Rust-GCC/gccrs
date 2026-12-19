@@ -20,7 +20,7 @@
 #define RUST_UNWRAP_SEGMENT_H
 
 #include "rust-system.h"
-#include "stdbackport/optional"
+#include "rust-optional.h"
 #include "rust-lang-item.h"
 #include "rust-mapping-common.h"
 #include <ast/rust-ast-full-decls.h>

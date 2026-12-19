@@ -17,7 +17,7 @@
 // <http://www.gnu.org/licenses/>.
 
 #include "rust-collect-lang-items.h"
-#include "stdbackport/optional"
+#include "rust-optional.h"
 #include "rust-ast-collector.h"
 #include "rust-ast-visitor.h"
 #include "rust-ast.h"

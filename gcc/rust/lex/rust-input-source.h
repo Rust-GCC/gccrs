@@ -20,7 +20,7 @@
 #define RUST_INPUT_SOURCE_H
 
 #include "rust-codepoint.h"
-#include "stdbackport/optional"
+#include "rust-optional.h"
 
 namespace Rust {
 
