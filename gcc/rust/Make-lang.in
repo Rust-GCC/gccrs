@@ -441,6 +441,7 @@ RUST_INCLUDES = -I $(srcdir)/rust \
 	-I $(srcdir)/rust/lex \
 	-I $(srcdir)/rust/parse \
 	-I $(srcdir)/rust/ast \
+	-I $(srcdir)/rust/ast/nodes \
 	-I $(srcdir)/rust/analysis \
 	-I $(srcdir)/rust/backend \
 	-I $(srcdir)/rust/expand \
@@ -479,6 +480,11 @@ rust/%.o: rust/parse/%.cc
 
 # build rust/ast files in rust folder
 rust/%.o: rust/ast/%.cc
+	$(COMPILE) $(RUST_CXXFLAGS) $(RUST_INCLUDES) $<
+	$(POSTCOMPILE)
+
+# build rust/ast/nodes files in rust folder
+rust/%.o: rust/ast/nodes/%.cc
 	$(COMPILE) $(RUST_CXXFLAGS) $(RUST_INCLUDES) $<
 	$(POSTCOMPILE)
 
