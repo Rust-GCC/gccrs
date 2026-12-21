@@ -430,6 +430,25 @@ DelimTokenTree::as_string () const
   return str;
 }
 
+Token::Token (const_TokenPtr lexer_tok_ptr)
+  : tok_ref (std::move (lexer_tok_ptr))
+{}
+
+bool
+Token::is_string_lit () const
+{
+  switch (get_id ())
+    {
+    case STRING_LITERAL:
+    case BYTE_STRING_LITERAL:
+    case RAW_STRING_LITERAL:
+    case C_STRING_LITERAL:
+      return true;
+    default:
+      return false;
+    }
+}
+
 std::string
 Token::as_string () const
 {
@@ -444,6 +463,48 @@ Token::as_string () const
     {
       return tok_ref->get_token_description ();
     }
+}
+
+location_t
+Token::get_match_locus () const
+{
+  return tok_ref->get_locus ();
+};
+
+TokenId
+Token::get_id () const
+{
+  return tok_ref->get_id ();
+}
+
+bool
+Token::should_have_str () const
+{
+  return tok_ref->should_have_str ();
+}
+
+const std::string &
+Token::get_str () const
+{
+  return tok_ref->get_str ();
+}
+
+PrimitiveCoreType
+Token::get_type_hint () const
+{
+  return tok_ref->get_type_hint ();
+}
+
+const_TokenPtr
+Token::get_tok_ptr () const
+{
+  return tok_ref;
+}
+
+MacroMatch::MacroMatchType
+Token::get_macro_match_type () const
+{
+  return MacroMatchType::Tok;
 }
 
 std::string
