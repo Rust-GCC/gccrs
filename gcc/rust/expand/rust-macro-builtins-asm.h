@@ -4,7 +4,7 @@
 #include "rust-macro-builtins-helpers.h"
 #include "stdbackport/expected"
 #include "rust-macro-invoc-lexer.h"
-#include "rust/ast/rust-expr.h"
+#include "rust/ast/nodes/rust-expr.h"
 #include "system.h"
 namespace Rust {
 
