@@ -34,6 +34,7 @@ along with GCC; see the file COPYING3.  If not see
 #include "rust-dir-owner.h"
 #include "rust-attribute-values.h"
 #include "rust-macro-invoc-lexer.h"
+#include "rust-session-manager.h"
 
 /* Compilation unit used for various AST-related functions that would make
  * the headers too long if they were defined inline and don't receive any
