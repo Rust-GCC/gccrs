@@ -486,6 +486,76 @@ SimplePath::as_string () const
   return path;
 }
 
+Visibility::Visibility (VisType vis_type, SimplePath in_path, location_t locus)
+  : vis_type (vis_type), in_path (std::move (in_path)), locus (locus)
+{}
+
+Visibility::VisType
+Visibility::get_vis_type () const
+{
+  return vis_type;
+}
+
+bool
+Visibility::has_path () const
+{
+  return vis_type >= PUB_CRATE;
+}
+
+bool
+Visibility::is_public () const
+{
+  return vis_type != PRIV;
+}
+
+Visibility
+Visibility::create_public (location_t pub_vis_location)
+{
+  return Visibility (PUB, SimplePath::create_empty (), pub_vis_location);
+}
+
+Visibility
+Visibility::create_crate (location_t crate_tok_location,
+			  location_t crate_vis_location)
+{
+  return Visibility (PUB_CRATE,
+		     SimplePath::from_str (Values::Keywords::CRATE,
+					   crate_tok_location),
+		     crate_vis_location);
+}
+
+Visibility
+Visibility::create_self (location_t self_tok_location,
+			 location_t self_vis_location)
+{
+  return Visibility (PUB_SELF,
+		     SimplePath::from_str (Values::Keywords::SELF,
+					   self_tok_location),
+		     self_vis_location);
+}
+
+Visibility
+Visibility::create_super (location_t super_tok_location,
+			  location_t super_vis_location)
+{
+  return Visibility (PUB_SUPER,
+		     SimplePath::from_str (Values::Keywords::SUPER,
+					   super_tok_location),
+		     super_vis_location);
+}
+
+Visibility
+Visibility::create_private ()
+{
+  return Visibility (PRIV, SimplePath::create_empty (), UNDEF_LOCATION);
+}
+
+Visibility
+Visibility::create_in_path (SimplePath in_path, location_t in_path_vis_location)
+{
+  return Visibility (PUB_IN_PATH, std::move (in_path), in_path_vis_location);
+}
+
 std::string
 Visibility::as_string () const
 {
@@ -506,6 +576,20 @@ Visibility::as_string () const
     default:
       rust_unreachable ();
     }
+}
+
+const SimplePath &
+Visibility::get_path () const
+{
+  rust_assert (has_path ());
+  return in_path;
+}
+
+SimplePath &
+Visibility::get_path ()
+{
+  rust_assert (has_path ());
+  return in_path;
 }
 
 // Creates a string that reflects the visibility stored.
