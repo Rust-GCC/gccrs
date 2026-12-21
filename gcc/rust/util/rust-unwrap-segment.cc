@@ -16,7 +16,7 @@
 // along with GCC; see the file COPYING3.  If not see
 // <http://www.gnu.org/licenses/>.
 
-#include "ast/rust-path.h"
+#include "ast/nodes/rust-path.h"
 
 namespace Rust {
 
