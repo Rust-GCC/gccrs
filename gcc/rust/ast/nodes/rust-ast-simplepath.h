@@ -50,42 +50,24 @@ class SimplePathSegment : public PathSegment
   // only allow identifiers, "super", "self", "crate", or "$crate"
 public:
   // TODO: put checks in constructor to enforce this rule?
-  SimplePathSegment (std::string segment_name, location_t locus)
-    : segment_name (std::move (segment_name)), locus (locus),
-      node_id (Analysis::Mappings::get ().get_next_node_id ())
-  {}
+  SimplePathSegment (std::string segment_name, location_t locus);
 
   /* Returns whether simple path segment is in an invalid state (currently, if
    * empty). */
-  bool is_error () const { return segment_name.empty (); }
+  bool is_error () const;
 
   // Creates an error SimplePathSegment
-  static SimplePathSegment create_error ()
-  {
-    return SimplePathSegment (std::string (""), UNDEF_LOCATION);
-  }
+  static SimplePathSegment create_error ();
 
   std::string as_string () const override;
 
   location_t get_locus () const { return locus; }
   NodeId get_node_id () const { return node_id; }
-  const std::string &get_segment_name () const { return segment_name; }
-  bool is_super_path_seg () const
-  {
-    return as_string ().compare (Values::Keywords::SUPER) == 0;
-  }
-  bool is_crate_path_seg () const
-  {
-    return as_string ().compare (Values::Keywords::CRATE) == 0;
-  }
-  bool is_lower_self_seg () const
-  {
-    return as_string ().compare (Values::Keywords::SELF) == 0;
-  }
-  bool is_big_self () const
-  {
-    return as_string ().compare (Values::Keywords::SELF_ALIAS) == 0;
-  }
+  const std::string &get_segment_name () const;
+  bool is_super_path_seg () const;
+  bool is_crate_path_seg () const;
+  bool is_lower_self_seg () const;
+  bool is_big_self () const;
 };
 
 // A simple path without generic or type arguments
@@ -95,26 +77,14 @@ class SimplePath : public RawPath<SimplePathSegment>
   NodeId node_id;
 
 public:
-  // Constructor
   explicit SimplePath (std::vector<SimplePathSegment> path_segments,
 		       bool has_opening_scope_resolution = false,
-		       location_t locus = UNDEF_LOCATION)
-    : RawPath (std::move (path_segments), has_opening_scope_resolution),
-      locus (locus), node_id (Analysis::Mappings::get ().get_next_node_id ())
-  {}
+		       location_t locus = UNDEF_LOCATION);
 
-  explicit SimplePath (Identifier ident)
-    : RawPath ({SimplePathSegment (ident.as_string (), ident.get_locus ())},
-	       false),
-      locus (ident.get_locus ()),
-      node_id (Analysis::Mappings::get ().get_next_node_id ())
-  {}
+  explicit SimplePath (Identifier ident);
 
   // Creates an empty SimplePath.
-  static SimplePath create_empty ()
-  {
-    return SimplePath (std::vector<SimplePathSegment> ());
-  }
+  static SimplePath create_empty ();
 
   const std::string as_string () const;
 
@@ -124,22 +94,13 @@ public:
   // does this need visitor if not polymorphic? probably not
 
   // path-to-string comparison operator
-  bool operator== (const std::string &rhs) const
-  {
-    return !opening_scope_resolution && segments.size () == 1
-	   && segments[0].as_string () == rhs;
-  }
+  bool operator== (const std::string &rhs) const;
 
   /* Creates a single-segment SimplePath from a string. This will not check to
    * ensure that this is a valid identifier in path, so be careful. Also, this
    * will have no location data.
    * TODO have checks? */
-  static SimplePath from_str (std::string str, location_t locus)
-  {
-    std::vector<AST::SimplePathSegment> single_segments
-      = {AST::SimplePathSegment (std::move (str), locus)};
-    return SimplePath (std::move (single_segments), false, locus);
-  }
+  static SimplePath from_str (std::string str, location_t locus);
 };
 
 // path-to-string inverse comparison operator

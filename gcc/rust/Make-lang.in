@@ -76,6 +76,11 @@ GRS_OBJS = \
     rust/rust-parse-impl-macro.o \
     rust/rust-parse-impl-lexer.o \
     rust/rust-ast.o \
+    rust/rust-ast-token.o \
+    rust/rust-ast-simplepath.o \
+    rust/rust-ast-metaitem.o \
+    rust/rust-ast-attribute.o \
+    rust/rust-ast-attrinput.o \
     rust/rust-ast-formatting.o \
     rust/rust-path.o \
     rust/rust-pattern.o \
