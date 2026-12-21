@@ -202,31 +202,6 @@ protected:
   }
 };
 
-/* Forward decl - definition moved to rust-expr.h as it requires LiteralExpr
- * to be defined */
-class AttrInputLiteral;
-
-// Forward decl - defined in rust-expr.h
-class MetaItemLitExpr;
-
-// Forward decl - defined in rust-expr.h
-class MetaItemPathExpr;
-
-// Forward decl - defined in rust-macro.h
-class MetaItemPath;
-
-// Forward decl - defined in rust-macro.h
-class MetaItemSeq;
-
-// Forward decl - defined in rust-macro.h
-class MetaWord;
-
-// Forward decl - defined in rust-macro.h
-class MetaListPaths;
-
-// Forward decl - defined in rust-macro.h
-class MetaListNameValueStr;
-
 /* Base statement abstract class. Note that most "statements" are not allowed
  * in top-level module scope - only a subclass of statements called "items"
  * are. */
