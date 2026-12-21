@@ -257,297 +257,6 @@ Crate::inject_inner_attribute (Attribute attribute)
   inner_attrs.push_back (attribute);
 }
 
-std::string
-Attribute::as_string () const
-{
-  std::string path_str = path.as_string ();
-  if (attr_input == nullptr)
-    return path_str;
-  else
-    return path_str + attr_input->as_string ();
-}
-
-void
-Attribute::accept_vis (ASTVisitor &vis)
-{
-  vis.visit (*this);
-}
-
-bool
-Attribute::is_derive () const
-{
-  return has_attr_input () && get_path () == Values::Attributes::DERIVE_ATTR;
-}
-
-/**
- * Returns a list of traits to derive from within a given attribute.
- *
- * @param attrs The attributes on the item to derive
- */
-std::vector<std::reference_wrapper<AST::SimplePath>>
-Attribute::get_traits_to_derive ()
-{
-  rust_assert (this->is_derive ());
-
-  this->parse_attr_to_meta_item ();
-  std::vector<std::reference_wrapper<AST::SimplePath>> result;
-  auto &input = get_attr_input ();
-  switch (input.get_attr_input_type ())
-    {
-    case AST::AttrInput::META_ITEM:
-      {
-	auto &meta = static_cast<AST::AttrInputMetaItemContainer &> (input);
-	for (auto &current : meta.get_items ())
-	  {
-	    // HACK: Find a better way to achieve the downcast.
-	    switch (current->get_kind ())
-	      {
-	      case AST::MetaItemInner::Kind::MetaItem:
-		{
-		  // Let raw pointer go out of scope without freeing, it doesn't
-		  // own the data anyway
-		  auto meta_item
-		    = static_cast<AST::MetaItem *> (current.get ());
-		  switch (meta_item->get_item_kind ())
-		    {
-		    case AST::MetaItem::ItemKind::Path:
-		      {
-			auto path
-			  = static_cast<AST::MetaItemPath *> (meta_item);
-			result.push_back (path->get_path ());
-		      }
-		      break;
-		    case AST::MetaItem::ItemKind::Word:
-		      {
-			auto word = static_cast<AST::MetaWord *> (meta_item);
-			// Convert current word to path
-			current = std::make_unique<AST::MetaItemPath> (
-			  AST::MetaItemPath (AST::SimplePath::from_str (
-			    word->get_ident ().as_string (),
-			    word->get_locus ())));
-			auto path
-			  = static_cast<AST::MetaItemPath *> (current.get ());
-
-			result.push_back (path->get_path ());
-		      }
-		      break;
-		    case AST::MetaItem::ItemKind::ListPaths:
-		    case AST::MetaItem::ItemKind::NameValueStr:
-		    case AST::MetaItem::ItemKind::PathExpr:
-		    case AST::MetaItem::ItemKind::Seq:
-		    case AST::MetaItem::ItemKind::ListNameValueStr:
-		    default:
-		      gcc_unreachable ();
-		      break;
-		    }
-		}
-		break;
-	      case AST::MetaItemInner::Kind::LitExpr:
-	      default:
-		gcc_unreachable ();
-		break;
-	      }
-	  }
-      }
-      break;
-    case AST::AttrInput::TOKEN_TREE:
-    case AST::AttrInput::LITERAL:
-    case AST::AttrInput::EXPR:
-      rust_unreachable ();
-      break;
-    }
-  return result;
-}
-
-// Copy constructor must deep copy attr_input as unique pointer
-Attribute::Attribute (Attribute const &other)
-  : path (other.path), locus (other.locus),
-    inner_attribute (other.inner_attribute)
-{
-  // guard to protect from null pointer dereference
-  if (other.attr_input != nullptr)
-    attr_input = other.attr_input->clone_attr_input ();
-}
-
-// overload assignment operator to use custom clone method
-Attribute &
-Attribute::operator= (Attribute const &other)
-{
-  path = other.path;
-  locus = other.locus;
-  inner_attribute = other.inner_attribute;
-  // guard to protect from null pointer dereference
-  if (other.attr_input != nullptr)
-    attr_input = other.attr_input->clone_attr_input ();
-  else
-    attr_input = nullptr;
-
-  return *this;
-}
-
-std::string
-DelimTokenTree::as_string () const
-{
-  std::string start_delim;
-  std::string end_delim;
-  switch (delim_type)
-    {
-    case PARENS:
-      start_delim = "(";
-      end_delim = ")";
-      break;
-    case SQUARE:
-      start_delim = "[";
-      end_delim = "]";
-      break;
-    case CURLY:
-      start_delim = "{";
-      end_delim = "}";
-      break;
-    default:
-      rust_debug ("Invalid delimiter type, "
-		  "Should be PARENS, SQUARE, or CURLY.");
-      return "Invalid delimiter type";
-    }
-  std::string str = start_delim;
-  if (!token_trees.empty ())
-    {
-      for (const auto &tree : token_trees)
-	{
-	  // DEBUG: null pointer check
-	  if (tree == nullptr)
-	    {
-	      rust_debug (
-		"something really terrible has gone wrong - null pointer "
-		"token tree in delim token tree.");
-	      return "NULL_POINTER_MARK";
-	    }
-
-	  str += tree->as_string ();
-	}
-    }
-  str += end_delim;
-
-  return str;
-}
-
-Token::Token (const_TokenPtr lexer_tok_ptr)
-  : tok_ref (std::move (lexer_tok_ptr))
-{}
-
-bool
-Token::is_string_lit () const
-{
-  switch (get_id ())
-    {
-    case STRING_LITERAL:
-    case BYTE_STRING_LITERAL:
-    case RAW_STRING_LITERAL:
-    case C_STRING_LITERAL:
-      return true;
-    default:
-      return false;
-    }
-}
-
-std::string
-Token::as_string () const
-{
-  if (tok_ref->should_have_str ())
-    {
-      std::string str = tok_ref->get_str ();
-
-      std::string quote = is_string_lit () ? "\"" : "";
-      return quote + str + quote;
-    }
-  else
-    {
-      return tok_ref->get_token_description ();
-    }
-}
-
-location_t
-Token::get_match_locus () const
-{
-  return tok_ref->get_locus ();
-};
-
-TokenId
-Token::get_id () const
-{
-  return tok_ref->get_id ();
-}
-
-bool
-Token::should_have_str () const
-{
-  return tok_ref->should_have_str ();
-}
-
-const std::string &
-Token::get_str () const
-{
-  return tok_ref->get_str ();
-}
-
-PrimitiveCoreType
-Token::get_type_hint () const
-{
-  return tok_ref->get_type_hint ();
-}
-
-const_TokenPtr
-Token::get_tok_ptr () const
-{
-  return tok_ref;
-}
-
-MacroMatch::MacroMatchType
-Token::get_macro_match_type () const
-{
-  return MacroMatchType::Tok;
-}
-
-std::string
-SimplePathSegment::as_string () const
-{
-  return segment_name;
-}
-
-const std::string
-SimplePath::as_string () const
-{
-  std::string path;
-  if (opening_scope_resolution)
-    path = "::";
-
-  // crappy hack because doing proper for loop would be more code
-  bool first_time = true;
-  for (const auto &segment : segments)
-    {
-      if (first_time)
-	{
-	  path += segment.as_string ();
-	  first_time = false;
-	}
-      else
-	{
-	  path += "::" + segment.as_string ();
-	}
-
-      // DEBUG: remove later. Checks for path error.
-      if (segment.is_error ())
-	{
-	  rust_debug ("segment in path is error - this should've been filtered "
-		      "out. first segment "
-		      "was '%s'",
-		      segments.at (0).as_string ().c_str ());
-	}
-    }
-
-  return path;
-}
-
 Visibility::Visibility (VisType vis_type, SimplePath in_path, location_t locus)
   : vis_type (vis_type), in_path (std::move (in_path)), locus (locus)
 {}
@@ -3468,20 +3177,6 @@ MaybeNamedParam::as_string () const
   return str;
 }
 
-MetaItemInner::~MetaItemInner () = default;
-
-std::unique_ptr<MetaNameValueStr>
-MetaItemInner::to_meta_name_value_str () const
-{
-  if (is_key_value_pair ())
-    {
-      auto converted_item = static_cast<const MetaNameValueStr *> (this);
-      return converted_item->to_meta_name_value_str ();
-    }
-  // TODO actually parse foo = bar
-  return nullptr;
-}
-
 std::string
 MetaItemSeq::as_string () const
 {
@@ -3529,24 +3224,6 @@ MetaListNameValueStr::as_string () const
   for (; i != e; i++)
     {
       str += (*i).as_string ();
-      if (e != i + 1)
-	str += ", ";
-    }
-
-  return str + ")";
-}
-
-std::string
-AttrInputMetaItemContainer::as_string () const
-{
-  std::string str = "(";
-
-  auto i = items.begin ();
-  auto e = items.end ();
-
-  for (; i != e; i++)
-    {
-      str += (*i)->as_string ();
       if (e != i + 1)
 	str += ", ";
     }
@@ -3761,43 +3438,6 @@ Module::load_items ()
 
   items = std::move (parsed_items);
   kind = ModuleKind::LOADED;
-}
-
-void
-Attribute::parse_attr_to_meta_item ()
-{
-  // only parse if has attribute input and not already parsed
-  if (!has_attr_input () || is_parsed_to_meta_item ())
-    return;
-
-  auto res = attr_input->parse_to_meta_item ();
-  std::unique_ptr<AttrInput> converted_input (res);
-
-  if (converted_input != nullptr)
-    attr_input = std::move (converted_input);
-}
-
-AttrInputMetaItemContainer *
-DelimTokenTree::parse_to_meta_item () const
-{
-  // must have token trees
-  if (token_trees.empty ())
-    return nullptr;
-
-  /* assume top-level delim token tree in attribute - convert all nested ones
-   * to token stream */
-  std::vector<std::unique_ptr<Token>> token_stream_wrapped = to_token_stream ();
-
-  std::vector<const_TokenPtr> token_stream;
-  token_stream.reserve (token_stream_wrapped.size ());
-  for (auto &tk : token_stream_wrapped)
-    token_stream.push_back (tk->get_tok_ptr ());
-
-  AttributeParser parser (std::move (token_stream));
-  std::vector<std::unique_ptr<MetaItemInner>> meta_items (
-    parser.parse_meta_item_seq ());
-
-  return new AttrInputMetaItemContainer (std::move (meta_items));
 }
 
 AttributeParser::AttributeParser (std::vector<const_TokenPtr> token_stream,
@@ -4065,24 +3705,6 @@ AttributeParser::parse_meta_item_seq ()
   return meta_items;
 }
 
-/* Collects any nested token trees into a flat token stream, suitable for
- * parsing. */
-std::vector<std::unique_ptr<Token>>
-DelimTokenTree::to_token_stream () const
-{
-  std::vector<std::unique_ptr<Token>> tokens;
-  for (const auto &tree : token_trees)
-    {
-      std::vector<std::unique_ptr<Token>> stream = tree->to_token_stream ();
-
-      tokens.insert (tokens.end (), std::make_move_iterator (stream.begin ()),
-		     std::make_move_iterator (stream.end ()));
-    }
-
-  tokens.shrink_to_fit ();
-  return tokens;
-}
-
 std::unique_ptr<MetaItemLitExpr>
 AttributeParser::parse_meta_item_lit ()
 {
@@ -4096,21 +3718,6 @@ AttributeParser::parse_meta_item_lit ()
 
   return std::unique_ptr<MetaItemLitExpr> (
     new MetaItemLitExpr (std::move (*lit_expr.value ())));
-}
-
-bool
-AttrInputMetaItemContainer::check_cfg_predicate (const Session &session) const
-{
-  if (items.empty ())
-    return false;
-
-  for (const auto &inner_item : items)
-    {
-      if (!inner_item->check_cfg_predicate (session))
-	return false;
-    }
-
-  return true;
 }
 
 bool
@@ -4315,17 +3922,6 @@ MetaItemPathExpr::check_cfg_predicate (const Session &session) const
 							 expr->as_string ());
 }
 
-std::vector<std::unique_ptr<Token>>
-Token::to_token_stream () const
-{
-  /* initialisation list doesn't work as it needs copy constructor, so have to
-   * do this */
-  std::vector<std::unique_ptr<Token>> dummy_vector;
-  dummy_vector.reserve (1);
-  dummy_vector.push_back (std::unique_ptr<Token> (clone_token_impl ()));
-  return dummy_vector;
-}
-
 Attribute
 MetaNameValueStr::to_attribute () const
 {
@@ -4406,89 +4002,6 @@ MetaItemPathExpr::to_attribute () const
   return Attribute (path, std::move (input));
 }
 
-std::vector<Attribute>
-AttrInputMetaItemContainer::separate_cfg_attrs () const
-{
-  rust_assert (!items.empty ());
-
-  if (items.size () == 1)
-    return {};
-
-  std::vector<Attribute> attrs;
-  attrs.reserve (items.size () - 1);
-
-  for (auto it = items.begin () + 1; it != items.end (); ++it)
-    {
-      auto &item = **it;
-
-      Attribute attr = item.to_attribute ();
-      if (attr.is_empty ())
-	{
-	  /* TODO should this be an error that causes us to chuck out
-	   * everything? */
-	  continue;
-	}
-      attrs.push_back (std::move (attr));
-    }
-
-  attrs.shrink_to_fit ();
-  return attrs;
-}
-
-bool
-Attribute::check_cfg_predicate (const Session &session) const
-{
-  auto string_path = path.as_string ();
-  /* assume that cfg predicate actually can exist, i.e. attribute has cfg or
-   * cfg_attr path */
-  if (!has_attr_input ())
-    {
-      rust_error_at (path.get_locus (), "%qs is not followed by parentheses",
-		     string_path.c_str ());
-      return false;
-    }
-
-  // assume that it has already been parsed
-  if (!is_parsed_to_meta_item ())
-    return false;
-
-  auto &meta_item = static_cast<AttrInputMetaItemContainer &> (*attr_input);
-  if (meta_item.get_items ().empty ())
-    {
-      rust_error_at (path.get_locus (), "malformed %<%s%> attribute input",
-		     string_path.c_str ());
-      return false;
-    }
-
-  if (string_path == Values::Attributes::CFG
-      && meta_item.get_items ().size () != 1)
-    {
-      rust_error_at (path.get_locus (), "multiple %qs predicates are specified",
-		     path.as_string ().c_str ());
-      return false;
-    }
-  return meta_item.get_items ().front ()->check_cfg_predicate (session);
-}
-
-std::vector<Attribute>
-Attribute::separate_cfg_attrs () const
-{
-  if (!has_attr_input () || path.as_string () != Values::Attributes::CFG_ATTR)
-    return {};
-
-  // assume that it has already been parsed
-  if (!is_parsed_to_meta_item ())
-    return {};
-
-  return attr_input->separate_cfg_attrs ();
-}
-
-bool
-Attribute::is_parsed_to_meta_item () const
-{
-  return has_attr_input () && attr_input->is_meta_item ();
-}
-
 void
 BlockExpr::normalize_tail_expr ()
 {
@@ -4513,19 +4026,6 @@ BlockExpr::normalize_tail_expr ()
 /* Visitor implementations - these are short but inlining can't happen anyway
  * due to virtual functions and I didn't want to make the ast header includes
  * any longer than they already are. */
-
-void
-Token::accept_vis (ASTVisitor &vis)
-{
-  vis.visit (*this);
-}
-
-void
-DelimTokenTree::accept_vis (ASTVisitor &vis)
-{
-  vis.visit (*this);
-}
-
 void
 IdentifierExpr::accept_vis (ASTVisitor &vis)
 {
@@ -5218,12 +4718,6 @@ MetaNameValueStr::accept_vis (ASTVisitor &vis)
 
 void
 MetaListNameValueStr::accept_vis (ASTVisitor &vis)
-{
-  vis.visit (*this);
-}
-
-void
-AttrInputMetaItemContainer::accept_vis (ASTVisitor &vis)
 {
   vis.visit (*this);
 }
