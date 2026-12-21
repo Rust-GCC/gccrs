@@ -421,18 +421,16 @@ private:
   SimplePath in_path;
   location_t locus;
 
-  Visibility (VisType vis_type, SimplePath in_path, location_t locus)
-    : vis_type (vis_type), in_path (std::move (in_path)), locus (locus)
-  {}
+  Visibility (VisType vis_type, SimplePath in_path, location_t locus);
 
 public:
-  VisType get_vis_type () const { return vis_type; }
+  VisType get_vis_type () const;
 
   // Returns whether a visibility has a path
-  bool has_path () const { return vis_type >= PUB_CRATE; }
+  bool has_path () const;
 
   // Returns whether visibility is public or not.
-  bool is_public () const { return vis_type != PRIV; }
+  bool is_public () const;
 
   location_t get_locus () const { return locus; }
 
@@ -446,57 +444,30 @@ public:
 
   // Creates a public visibility with no further features/arguments.
   // empty?
-  static Visibility create_public (location_t pub_vis_location)
-  {
-    return Visibility (PUB, SimplePath::create_empty (), pub_vis_location);
-  }
+  static Visibility create_public (location_t pub_vis_location);
 
   // Creates a public visibility with crate-relative paths
   static Visibility create_crate (location_t crate_tok_location,
-				  location_t crate_vis_location)
-  {
-    return Visibility (PUB_CRATE,
-		       SimplePath::from_str (Values::Keywords::CRATE,
-					     crate_tok_location),
-		       crate_vis_location);
-  }
+				  location_t crate_vis_location);
 
   // Creates a public visibility with self-relative paths
   static Visibility create_self (location_t self_tok_location,
-				 location_t self_vis_location)
-  {
-    return Visibility (PUB_SELF,
-		       SimplePath::from_str (Values::Keywords::SELF,
-					     self_tok_location),
-		       self_vis_location);
-  }
+				 location_t self_vis_location);
 
   // Creates a public visibility with parent module-relative paths
   static Visibility create_super (location_t super_tok_location,
-				  location_t super_vis_location)
-  {
-    return Visibility (PUB_SUPER,
-		       SimplePath::from_str (Values::Keywords::SUPER,
-					     super_tok_location),
-		       super_vis_location);
-  }
+				  location_t super_vis_location);
 
   // Creates a private visibility
-  static Visibility create_private ()
-  {
-    return Visibility (PRIV, SimplePath::create_empty (), UNDEF_LOCATION);
-  }
+  static Visibility create_private ();
 
   // Creates a public visibility with a given path or whatever.
   static Visibility create_in_path (SimplePath in_path,
-				    location_t in_path_vis_location)
-  {
-    return Visibility (PUB_IN_PATH, std::move (in_path), in_path_vis_location);
-  }
+				    location_t in_path_vis_location);
 
   std::string as_string () const;
-  const SimplePath &get_path () const { return in_path; }
-  SimplePath &get_path () { return in_path; }
+  const SimplePath &get_path () const;
+  SimplePath &get_path ();
 
 protected:
   // Clone function implementation - not currently virtual but may be if
