@@ -164,48 +164,30 @@ public:
   }
 
   // Constructor from lexer const_TokenPtr
-  Token (const_TokenPtr lexer_tok_ptr) : tok_ref (std::move (lexer_tok_ptr)) {}
+  Token (const_TokenPtr lexer_tok_ptr);
 
-  bool is_string_lit () const
-  {
-    switch (get_id ())
-      {
-      case STRING_LITERAL:
-      case BYTE_STRING_LITERAL:
-      case RAW_STRING_LITERAL:
-      case C_STRING_LITERAL:
-	return true;
-      default:
-	return false;
-      }
-  }
+  bool is_string_lit () const;
 
   std::string as_string () const override;
-  location_t get_match_locus () const override
-  {
-    return tok_ref->get_locus ();
-  };
+  location_t get_match_locus () const override;
 
   void accept_vis (ASTVisitor &vis) override;
 
   // Return copy of itself but in token stream form.
   std::vector<std::unique_ptr<Token>> to_token_stream () const override;
 
-  TokenId get_id () const { return tok_ref->get_id (); }
-  bool should_have_str () const { return tok_ref->should_have_str (); }
-  const std::string &get_str () const { return tok_ref->get_str (); }
+  TokenId get_id () const;
+  bool should_have_str () const;
+  const std::string &get_str () const;
 
   location_t get_locus () const { return tok_ref->get_locus (); }
 
-  PrimitiveCoreType get_type_hint () const { return tok_ref->get_type_hint (); }
+  PrimitiveCoreType get_type_hint () const;
 
   // Get a new token pointer copy.
-  const_TokenPtr get_tok_ptr () const { return tok_ref; }
+  const_TokenPtr get_tok_ptr () const;
 
-  MacroMatchType get_macro_match_type () const override
-  {
-    return MacroMatchType::Tok;
-  }
+  MacroMatchType get_macro_match_type () const override;
 
 protected:
   // No virtual for now as not polymorphic but can be in future
