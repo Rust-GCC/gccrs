@@ -29,6 +29,7 @@ along with GCC; see the file COPYING3.  If not see
 #include "memmodel.h"
 #include "tm_p.h"		/* For C_COMMON_OVERRIDE_OPTIONS.  */
 #include "diagnostic.h"
+#include "diagnostics/file-cache.h"
 #include "c-pragma.h"
 #include "flags.h"
 #include "toplev.h"
@@ -535,6 +536,7 @@ c_common_handle_option (size_t scode, const char *arg, HOST_WIDE_INT value,
 
     case OPT_fpreprocessed:
       cpp_opts->preprocessed = value;
+      global_dc->get_file_cache ().set_preprocessed (value);
       break;
 
     case OPT_fdebug_cpp:
@@ -1282,6 +1284,10 @@ c_common_post_options (const char **pfilename)
   SET_OPTION_IF_UNSET (&global_options, &global_options_set,
 		       flag_contracts, cxx_dialect >= cxx26);
 
+  /* Reflection is in C++26.  */
+  SET_OPTION_IF_UNSET (&global_options, &global_options_set,
+		       flag_reflection, cxx_dialect >= cxx26);
+
   /* EnabledBy unfortunately can't specify value to use if set and
      LangEnabledBy can't specify multiple options with &&.  For -Wunused
      or -Wunused -Wextra we want these to default to 3 unless user specified
@@ -1303,8 +1309,12 @@ c_common_post_options (const char **pfilename)
 	   "%<-std=gnu++26%>");
 
   if (num_in_fnames > 1)
-    error ("too many filenames given; type %<%s %s%> for usage",
-	   progname, "--help");
+    {
+      error ("too many filenames given; type %<%s %s%> for usage",
+	     progname, "--help");
+      for (unsigned ix = 0; ix != num_in_fnames; ix++)
+	inform (UNKNOWN_LOCATION, "input file %<%s%>", in_fnames[ix]);
+    }
 
   if (flag_preprocess_only)
     {

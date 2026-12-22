@@ -2424,8 +2424,10 @@ classify_argument (machine_mode mode, const_tree type,
       tree field;
       enum x86_64_reg_class subclasses[MAX_CLASSES];
 
-      /* On x86-64 we pass structures larger than 64 bytes on the stack.  */
-      if (bytes > 64)
+      /* On x86-64 we pass structures larger than 64 bytes on the stack.
+	 A type of 64 bytes at an offset within an eightbyte spans more
+	 than MAX_CLASSES eightbytes and is passed on the stack too.  */
+      if (bytes > 64 || words > MAX_CLASSES)
 	return 0;
 
       for (i = 0; i < words; i++)
@@ -2505,7 +2507,10 @@ classify_argument (machine_mode mode, const_tree type,
 		      HOST_WIDE_INT member_bitpos
 			= bit_offset + int_bit_position (field);
 
+		      /* The alignment of a base class subobject is not
+			 checked, only the alignment of its members.  */
 		      if (!integral_bit_field_p (field)
+			  && !DECL_FIELD_IS_BASE (field)
 			  && misaligned_member_p (field_type, member_bitpos)
 			  && (psabi_new_behavior_p
 			      (state, PSABI_UNALIGNED_MEMBER)))
@@ -7363,12 +7368,24 @@ ix86_pro_and_epilogue_can_use_push2pop2 (int nregs)
 	 && (nregs + aligned) >= 3;
 }
 
-/* Check if push/pop should be used to save/restore registers.  */
+/* Return true if ix86_adjust_stack_and_probe uses a probing loop,
+   which needs a scratch register, to allocate SIZE bytes.  */
+
 static bool
-save_regs_using_push_pop (HOST_WIDE_INT to_allocate)
+ix86_stack_probe_loop_p (HOST_WIDE_INT size)
+{
+  return size > 4 * get_probe_interval ();
+}
+
+/* Check if push/pop should be used to save/restore registers.
+   TO_ALLOCATE is the size of the frame below the register save areas
+   and ALLOCATE is the size the prologue allocates when the registers
+   are saved with moves.  */
+static bool
+save_regs_using_push_pop (HOST_WIDE_INT to_allocate, HOST_WIDE_INT allocate)
 {
   return ((!to_allocate && cfun->machine->frame.nregs <= 1)
-	  || (TARGET_64BIT && to_allocate >= HOST_WIDE_INT_C (0x80000000))
+	  || (TARGET_64BIT && allocate >= HOST_WIDE_INT_C (0x80000000))
 	  /* If static stack checking is enabled and done with probes,
 	     the registers need to be saved before allocating the frame.  */
 	  || flag_stack_check == STATIC_BUILTIN_STACK_CHECK
@@ -7377,10 +7394,12 @@ save_regs_using_push_pop (HOST_WIDE_INT to_allocate)
 	     to be safe to use after register saves are complete.  So if
 	     stack clash protections are enabled and the allocated frame is
 	     larger than the probe interval, then use pushes to save
-	     callee saved registers.  */
+	     callee saved registers.  Also use pushes when the whole
+	     allocation needs the probing loop.  */
 	  || (flag_stack_clash_protection
 	      && !ix86_target_stack_probe ()
-	      && to_allocate > get_probe_interval ()));
+	      && (to_allocate > get_probe_interval ()
+		  || ix86_stack_probe_loop_p (allocate))));
 }
 
 /* Fill structure ix86_frame about frame of currently computed function.  */
@@ -7673,7 +7692,11 @@ ix86_compute_frame_layout (void)
   /* Size prologue needs to allocate.  */
   to_allocate = offset - frame->sse_reg_save_offset;
 
-  if (save_regs_using_push_pop (to_allocate))
+  /* When registers are saved with moves, the prologue allocates
+     everything below the saved frame pointer, including any alignment
+     padding.  */
+  if (save_regs_using_push_pop (to_allocate,
+				offset - frame->hfp_save_offset))
     frame->save_regs_using_mov = false;
 
   if (ix86_using_red_zone ()
@@ -8492,74 +8515,95 @@ struct scratch_reg {
   bool saved;
 };
 
+/* Return true if REGNO can be used as a short-lived scratch register
+   on function entry, after the registers are saved in the prologue.  */
+
+static bool
+scratch_register_on_entry_ok_p (unsigned int regno)
+{
+  return (GENERAL_REGNO_P (regno)
+	  && TEST_HARD_REG_BIT (accessible_reg_set, regno)
+	  && !(crtl->drap_reg && regno == REGNO (crtl->drap_reg))
+	  && !(regno == HARD_FRAME_POINTER_REGNUM && frame_pointer_needed)
+	  && !REGNO_REG_SET_P (DF_LR_OUT (ENTRY_BLOCK_PTR_FOR_FN (cfun)),
+			       regno)
+	  && ((ix86_save_reg (regno, false, true)
+	       && !cfun->machine->reg_is_wrapped_separately[regno])
+	      || (crtl->abi->clobbers_full_reg_p (regno)
+		  && !fixed_regs[regno])));
+}
+
+/* Return true if REGNO can be saved, used as a short-lived scratch
+   register on function entry and restored.  The register is saved only
+   temporarily, but once the prologue refers to it, later passes treat it
+   as used by the function.  So it must be call-clobbered, or saved and
+   restored by the prologue and the epilogue anyway.  */
+
+static bool
+scratch_register_on_entry_saved_ok_p (unsigned int regno)
+{
+  return (GENERAL_REGNO_P (regno)
+	  && TEST_HARD_REG_BIT (accessible_reg_set, regno)
+	  && !fixed_regs[regno]
+	  && !(crtl->drap_reg && regno == REGNO (crtl->drap_reg))
+	  && !(regno == HARD_FRAME_POINTER_REGNUM && frame_pointer_needed)
+	  && (crtl->abi->clobbers_full_reg_p (regno)
+	      || ix86_save_reg (regno, false, true)));
+}
+
 /* Return a short-lived scratch register for use on function entry.
-   In 32-bit mode, it is valid only after the registers are saved
-   in the prologue.  This register must be released by means of
+   It is valid only after the registers are saved in the prologue.
+   This register must be released by means of
    release_scratch_register_on_entry once it is dead.  */
 
 static void
 get_scratch_register_on_entry (struct scratch_reg *sr)
 {
-  int regno;
+  unsigned int regno;
 
   sr->saved = false;
 
-  if (TARGET_64BIT)
-    {
-      /* We always use R11 in 64-bit mode.  */
-      regno = R11_REG;
-    }
+  if (TARGET_64BIT && scratch_register_on_entry_ok_p (R11_REG))
+    regno = R11_REG;
   else
-    {
-      tree decl = current_function_decl, fntype = TREE_TYPE (decl);
-      bool fastcall_p
-	= lookup_attribute ("fastcall", TYPE_ATTRIBUTES (fntype)) != NULL_TREE;
-      bool thiscall_p
-	= lookup_attribute ("thiscall", TYPE_ATTRIBUTES (fntype)) != NULL_TREE;
-      bool static_chain_p = DECL_STATIC_CHAIN (decl);
-      int regparm = ix86_function_regparm (fntype, decl);
-      int drap_regno
-	= crtl->drap_reg ? REGNO (crtl->drap_reg) : INVALID_REGNUM;
+    for (regno = 0; regno < FIRST_PSEUDO_REGISTER; regno++)
+      if (scratch_register_on_entry_ok_p (regno))
+	break;
 
-      /* 'fastcall' sets regparm to 2, uses ecx/edx for arguments and eax
-	  for the static chain register.  */
-      if ((regparm < 1 || (fastcall_p && !static_chain_p))
-	  && drap_regno != AX_REG)
-	regno = AX_REG;
-      /* 'thiscall' sets regparm to 1, uses ecx for arguments and edx
-	  for the static chain register.  */
-      else if (thiscall_p && !static_chain_p && drap_regno != AX_REG)
-        regno = AX_REG;
-      else if (regparm < 2 && !thiscall_p && drap_regno != DX_REG)
-	regno = DX_REG;
-      /* ecx is the static chain register.  */
-      else if (regparm < 3 && !fastcall_p && !thiscall_p
-	       && !static_chain_p
-	       && drap_regno != CX_REG)
-	regno = CX_REG;
-      else if (ix86_save_reg (BX_REG, true, false)
-	       && drap_regno != BX_REG)
-	regno = BX_REG;
-      /* esi is the static chain register.  */
-      else if (!(regparm == 3 && static_chain_p)
-	       && ix86_save_reg (SI_REG, true, false)
-	       && drap_regno != SI_REG)
-	regno = SI_REG;
-      else if (ix86_save_reg (DI_REG, true, false)
-	       && drap_regno != DI_REG)
-	regno = DI_REG;
-      else
+  if (regno == FIRST_PSEUDO_REGISTER)
+    {
+      for (regno = 0; regno < FIRST_PSEUDO_REGISTER; regno++)
+	if (scratch_register_on_entry_saved_ok_p (regno))
+	  break;
+
+      /* SEH unwind info cannot describe the temporary save of
+	 the scratch register in the prologue.  Also give up if no
+	 register can be saved.  */
+      if (TARGET_SEH || regno == FIRST_PSEUDO_REGISTER)
 	{
-	  regno = (drap_regno == AX_REG ? DX_REG : AX_REG);
-	  sr->saved = true;
+	  sorry_at (DECL_SOURCE_LOCATION (current_function_decl),
+		    "no scratch register available for stack probing");
+	  regno = AX_REG;
 	}
+
+      sr->saved = true;
     }
 
   sr->reg = gen_rtx_REG (Pmode, regno);
   if (sr->saved)
     {
+      struct machine_function *m = cfun->machine;
       rtx_insn *insn = emit_insn (gen_push (sr->reg));
-      RTX_FRAME_RELATED_P (insn) = 1;
+
+      /* The register is saved only temporarily, so describe just
+	 the stack pointer adjustment.  */
+      if (m->fs.cfa_reg == stack_pointer_rtx && !TARGET_SEH)
+	{
+	  rtx x = plus_constant (Pmode, stack_pointer_rtx, -UNITS_PER_WORD);
+	  x = gen_rtx_SET (stack_pointer_rtx, x);
+	  add_reg_note (insn, REG_CFA_ADJUST_CFA, x);
+	  RTX_FRAME_RELATED_P (insn) = 1;
+	}
     }
 }
 
@@ -8582,20 +8626,40 @@ release_scratch_register_on_entry (struct scratch_reg *sr, HOST_WIDE_INT offset,
 	{
 	  struct machine_function *m = cfun->machine;
 	  rtx_insn *insn = emit_insn (gen_pop (sr->reg));
-	  rtx x;
 
-	  /* The RX FRAME_RELATED_P mechanism doesn't know about pop.  */
-	  RTX_FRAME_RELATED_P (insn) = 1;
-	  x = plus_constant (Pmode, stack_pointer_rtx, UNITS_PER_WORD);
-	  x = gen_rtx_SET (stack_pointer_rtx, x);
-	  add_reg_note (insn, REG_FRAME_RELATED_EXPR, x);
 	  m->fs.sp_offset -= UNITS_PER_WORD;
+	  if (m->fs.cfa_reg == stack_pointer_rtx)
+	    {
+	      m->fs.cfa_offset -= UNITS_PER_WORD;
+	      if (!TARGET_SEH)
+		{
+		  rtx x = plus_constant (Pmode, stack_pointer_rtx,
+					 UNITS_PER_WORD);
+		  x = gen_rtx_SET (stack_pointer_rtx, x);
+		  add_reg_note (insn, REG_CFA_ADJUST_CFA, x);
+		  RTX_FRAME_RELATED_P (insn) = 1;
+		}
+	    }
 	}
       else
 	{
 	  rtx x = plus_constant (Pmode, stack_pointer_rtx, offset);
-	  x = gen_rtx_SET (sr->reg, gen_rtx_MEM (word_mode, x));
-	  emit_insn (x);
+	  if (!address_no_seg_operand (x, Pmode))
+	    {
+	      /* Keep the low part in the displacement, so the loaded
+		 constant does not match an ENDBR immediate.  */
+	      HOST_WIDE_INT lo = offset & HOST_WIDE_INT_C (0x7fffffff);
+
+	      emit_move_insn (sr->reg, gen_int_mode (offset - lo, Pmode));
+	      x = gen_rtx_PLUS (Pmode, sr->reg, stack_pointer_rtx);
+	      x = plus_constant (Pmode, x, lo);
+	    }
+	  rtx reg = gen_rtx_REG (word_mode, REGNO (sr->reg));
+	  emit_insn (gen_rtx_SET (reg, gen_rtx_MEM (word_mode, x)));
+
+	  /* Keep the restore even if the register is dead afterwards,
+	     so the register always has its entry value here.  */
+	  emit_insn (gen_prologue_use (reg));
 	}
     }
 }
@@ -8699,7 +8763,7 @@ ix86_adjust_stack_and_probe (HOST_WIDE_INT size,
   /* We're allocating a large enough stack frame that we need to
      emit probes.  Either emit them inline or in a loop depending
      on the size.  */
-  if (size <= 4 * probe_interval)
+  if (!ix86_stack_probe_loop_p (size))
     {
       HOST_WIDE_INT i;
       for (i = probe_interval; i <= size; i += probe_interval)
@@ -8902,6 +8966,11 @@ ix86_emit_probe_stack_range (HOST_WIDE_INT first, HOST_WIDE_INT size,
       struct scratch_reg sr;
 
       get_scratch_register_on_entry (&sr);
+
+      /* If the scratch register was pushed, the offsets are now
+	 relative to a stack pointer that is one word lower.  */
+      if (sr.saved)
+	first -= UNITS_PER_WORD;
 
 
       /* Step 1: round SIZE to the previous multiple of the interval.  */
@@ -30466,8 +30535,11 @@ ix86_get_separate_components (void)
     return components;
 
   /* Since shrink wrapping separate uses MOV instead of PUSH/POP.
-     Disable shrink wrap separate when MOV is prohibited.  */
-  if (save_regs_using_push_pop (to_allocate))
+     Disable shrink wrap separate when MOV is prohibited.  With MOV,
+     the prologue allocates everything below the saved frame pointer,
+     including any alignment padding.  */
+  if (save_regs_using_push_pop (to_allocate,
+				offset - m->frame.hfp_save_offset))
     return components;
 
   for (unsigned int regno = 0; regno < FIRST_PSEUDO_REGISTER; regno++)

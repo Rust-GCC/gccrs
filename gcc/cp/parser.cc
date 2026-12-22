@@ -1341,6 +1341,7 @@ cp_keyword_starts_decl_specifier_p (enum rid keyword)
     case RID_DOUBLE:
     CASE_RID_FLOATN_NX:
     case RID_VOID:
+    case RID_BITINT:
       /* CV qualifiers.  */
     case RID_CONST:
     case RID_VOLATILE:
@@ -2279,7 +2280,9 @@ enum
   /* When parsing a consteval declarator.  */
   CP_PARSER_FLAGS_CONSTEVAL = 0x80,
   /* When parsing a parameter declaration.  */
-  CP_PARSER_FLAGS_PARAMETER = 0x100
+  CP_PARSER_FLAGS_PARAMETER = 0x100,
+  /* When parsing trailing-return-type.  */
+  CP_PARSER_FLAGS_IN_TRAILING_RETURN = 0x200
 };
 
 /* This type is used for parameters and variables which hold
@@ -2764,7 +2767,7 @@ static cp_declarator *cp_parser_direct_declarator
   (cp_parser *, cp_parser_declarator_kind, cp_parser_flags, int *, bool, bool,
    bool);
 static enum tree_code cp_parser_ptr_operator
-  (cp_parser *, tree *, cp_cv_quals *, tree *);
+  (cp_parser *, tree *, cp_cv_quals *, tree *, bool = false);
 static cp_cv_quals cp_parser_cv_qualifier_seq_opt
   (cp_parser *);
 static cp_virt_specifiers cp_parser_virt_specifier_seq_opt
@@ -2774,7 +2777,7 @@ static cp_ref_qualifier cp_parser_ref_qualifier_opt
 static tree cp_parser_tx_qualifier_opt
   (cp_parser *);
 static tree cp_parser_late_return_type_opt
-  (cp_parser *, cp_declarator *, tree &, tree);
+  (cp_parser *);
 static tree cp_parser_declarator_id
   (cp_parser *, bool);
 static tree cp_parser_type_id
@@ -2784,7 +2787,7 @@ static tree cp_parser_template_type_arg
 static tree cp_parser_trailing_type_id (cp_parser *);
 static tree cp_parser_type_id_1
   (cp_parser *, cp_parser_flags, bool, bool, location_t *, bool *);
-static void cp_parser_type_specifier_seq
+static bool cp_parser_type_specifier_seq
   (cp_parser *, cp_parser_flags, bool, bool, cp_decl_specifier_seq *);
 static tree cp_parser_parameter_declaration_clause
   (cp_parser *, cp_parser_flags, bool);
@@ -23249,6 +23252,14 @@ cp_parser_type_specifier (cp_parser* parser,
 
      nested-name-specifier(opt) template-name
 
+   C++29 extension:
+
+   simple-type-specifier:
+     bit-precise-int-type-specifier
+
+   bit-precise-int-type-specifier:
+     _BitInt ( constant-expression )
+
    computed-type-specifier:
      decltype-specifier
      pack-index-specifier
@@ -23367,6 +23378,38 @@ cp_parser_simple_type_specifier (cp_parser* parser,
     case RID_VOID:
       type = void_type_node;
       break;
+    case RID_BITINT:
+      {
+	location_t loc = token->location;
+	if (cxx_dialect < cxx29 && pedantic)
+	  pedwarn (loc, OPT_Wc__29_extensions,
+		   "%<_BitInt%> only available with "
+		   "%<-std=c++2d%> or %<-std=gnu++2d%>");
+	/* Consume the `_BitInt' token.  */
+	cp_lexer_consume_token (parser->lexer);
+	matching_parens parens;
+	if (!parens.require_open (parser))
+	  return error_mark_node;
+        auto gr = make_temp_override (parser->greater_than_is_operator_p,
+				      true);
+	tree prec
+	  = cp_parser_constant_expression (parser,
+					   /*allow_non_constant_p=*/false,
+					   /*non_constant_p=*/nullptr,
+					   /*strict_p=*/true);
+	if (!parens.require_close (parser))
+	  cp_parser_skip_to_closing_parenthesis (parser, /*recovering=*/true,
+						 /*or_comma=*/false,
+						 /*consume_paren=*/true);
+	if (check_for_bare_parameter_packs (prec))
+	  prec = error_mark_node;
+	type = finish_bitint (loc, prec, false, tf_warning_or_error);
+	set_and_check_decl_spec_loc (decl_specs, ds_bitint, token);
+	if (decl_specs)
+	  cp_parser_set_decl_spec_type (decl_specs, type, token,
+					/*type_definition_p=*/false);
+	return type;
+      }
 
     case RID_AUTO:
       maybe_warn_cpp0x (CPP0X_AUTO);
@@ -27316,7 +27359,8 @@ cp_parser_declarator (cp_parser* parser,
   code = cp_parser_ptr_operator (parser,
 				 &class_type,
 				 &cv_quals,
-				 &std_attributes);
+				 &std_attributes,
+				 flags & CP_PARSER_FLAGS_IN_TRAILING_RETURN);
 
   /* If that worked, then we have a ptr-operator.  */
   if (cp_parser_parse_definitely (parser))
@@ -27520,7 +27564,6 @@ cp_parser_direct_declarator (cp_parser* parser,
 	      if (member_p || cp_parser_parse_definitely (parser))
 		{
 		  cp_cv_quals cv_quals;
-		  cp_virt_specifiers virt_specifiers;
 		  cp_ref_qualifier ref_qual;
 		  tree exception_specification;
 		  tree late_return;
@@ -27564,6 +27607,8 @@ cp_parser_direct_declarator (cp_parser* parser,
 
 		  attrs = cp_parser_std_attribute_spec_seq (parser);
 
+		  late_return = cp_parser_late_return_type_opt (parser);
+
 		  cp_omp_declare_simd_data odsd;
 		  if ((flag_openmp || flag_openmp_simd)
 		      && declarator
@@ -27574,25 +27619,41 @@ cp_parser_direct_declarator (cp_parser* parser,
 		      cp_parser_handle_directive_omp_attributes (parser, pa,
 								 &odsd, false);
 		    }
-
-		  /* In here, we handle cases where attribute is used after
-		     the function declaration.  For example:
-		     void func (int x) __attribute__((vector(..)));  */
-		  tree gnu_attrs = NULL_TREE;
-		  tree requires_clause = NULL_TREE;
-		  late_return
-		    = cp_parser_late_return_type_opt (parser, declarator,
-						      requires_clause, params);
-
+		  if (parser->omp_declare_simd
+		      && declarator && declarator->kind == cdk_id)
+		    declarator->attributes
+		      = (cp_parser_late_parsing_omp_declare_simd
+			 (parser, declarator->attributes, params));
+		  if (parser->oacc_routine
+		      && declarator && declarator->kind == cdk_id)
+		    declarator->attributes
+		      = (cp_parser_late_parsing_oacc_routine
+			 (parser, declarator->attributes));
 		  cp_finalize_omp_declare_simd (parser, &odsd);
 
-		  /* Parse the virt-specifier-seq.  */
-		  virt_specifiers = cp_parser_virt_specifier_seq_opt (parser);
-
+		  /* These do not apply to a trailing return type, only the
+		     primary function declarator.  Really they're not even in
+		     the declarator nonterminal (rather init-declarator
+		     /member-declarator/function-definition), but parsing them
+		     here keeps helps with function parameter scope and
+		     diagnostic quality.  Note that this will still attach
+		     these to the (non-trailing) return type of a function, and
+		     grokdeclarator will need to untangle that.  */
+		  tree requires_clause = NULL_TREE;
+		  cp_virt_specifiers virt_specifiers = VIRT_SPEC_UNSPECIFIED;
 		  tree contract_specifiers = NULL_TREE;
-		  if (flag_contracts)
-		    contract_specifiers
-		      = cp_parser_function_contract_specifier_seq (parser);
+		  if (!(flags & CP_PARSER_FLAGS_IN_TRAILING_RETURN))
+		    {
+		      requires_clause = cp_parser_requires_clause_opt (parser,
+								       false);
+
+		      virt_specifiers
+			= cp_parser_virt_specifier_seq_opt (parser);
+
+		      if (flag_contracts)
+			contract_specifiers
+			  = cp_parser_function_contract_specifier_seq (parser);
+		    }
 
 		  location_t parens_loc = make_location (parens_start,
 							 parens_start,
@@ -27610,7 +27671,6 @@ cp_parser_direct_declarator (cp_parser* parser,
 						     contract_specifiers,
 						     attrs,
 						     parens_loc);
-		  declarator->attributes = gnu_attrs;
 		  declarator->parameter_pack_p |= pack_expansion_p;
 		  /* Any subsequent parameter lists are to do with
 		     return type, so are not those of the declared
@@ -28078,7 +28138,8 @@ static enum tree_code
 cp_parser_ptr_operator (cp_parser* parser,
 			tree* type,
 			cp_cv_quals *cv_quals,
-			tree *attributes)
+			tree *attributes,
+			bool in_trailing_return/*=false*/)
 {
   enum tree_code code = ERROR_MARK;
   cp_token *token;
@@ -28118,6 +28179,11 @@ cp_parser_ptr_operator (cp_parser* parser,
       if (attributes != NULL)
 	*attributes = attrs;
     }
+  else if (in_trailing_return
+	   && cp_maybe_function_contract_specifier (parser))
+    /* If this is a function-contract-specifier in trailing return
+       type, we don't have a ptr-operator.  */
+    cp_parser_error (parser, "expected ptr-operator");
   else
     {
       /* Try the pointer-to-member case.  */
@@ -28444,38 +28510,17 @@ parsing_function_declarator ()
 
    -> trailing-type-specifier-seq abstract-declarator(opt)
 
-   Returns the type indicated by the type-id.
-
-   In addition to this, parse any queued up #pragma omp declare simd
-   clauses, and #pragma acc routine clauses.
-
-   QUALS is either a bitmask of cv_qualifiers or -1 for a non-member
-   function.  */
+   Returns the type indicated by the type-id.  */
 
 static tree
-cp_parser_late_return_type_opt (cp_parser *parser, cp_declarator *declarator,
-				tree &requires_clause, tree parms)
+cp_parser_late_return_type_opt (cp_parser *parser)
 {
   cp_token *token;
   tree type = NULL_TREE;
-  bool declare_simd_p = (parser->omp_declare_simd
-			 && declarator
-			 && declarator->kind == cdk_id);
-
-  bool oacc_routine_p = (parser->oacc_routine
-			 && declarator
-			 && declarator->kind == cdk_id);
 
   /* Peek at the next token.  */
   token = cp_lexer_peek_token (parser->lexer);
   /* A late-specified return type is indicated by an initial '->'. */
-  if (token->type != CPP_DEREF
-      && token->keyword != RID_REQUIRES
-      && !(token->type == CPP_NAME
-	   && token->u.value == ridpointers[RID_REQUIRES])
-      && !(declare_simd_p || oacc_routine_p))
-    return NULL_TREE;
-
   if (token->type == CPP_DEREF)
     {
       /* Consume the ->.  */
@@ -28503,19 +28548,6 @@ cp_parser_late_return_type_opt (cp_parser *parser, cp_declarator *declarator,
 
       type = cp_parser_trailing_type_id (parser);
     }
-
-  /* Function declarations may be followed by a trailing
-     requires-clause.  */
-  requires_clause = cp_parser_requires_clause_opt (parser, false);
-
-  if (declare_simd_p)
-    declarator->attributes
-      = cp_parser_late_parsing_omp_declare_simd (parser, declarator->attributes,
-						 parms);
-  if (oacc_routine_p)
-    declarator->attributes
-      = cp_parser_late_parsing_oacc_routine (parser,
-					     declarator->attributes);
 
   return type;
 }
@@ -28594,10 +28626,11 @@ cp_parser_type_id_1 (cp_parser *parser, cp_parser_flags flags,
   cp_declarator *abstract_declarator;
 
   /* Parse the type-specifier-seq.  */
-  cp_parser_type_specifier_seq (parser, flags,
-				/*is_declaration=*/false,
-				is_trailing_return,
-				&type_specifier_seq);
+  bool contract_seen
+    = cp_parser_type_specifier_seq (parser, flags,
+				    /*is_declaration=*/false,
+				    is_trailing_return,
+				    &type_specifier_seq);
   if (type_location)
     *type_location = type_specifier_seq.locations[ds_type_spec];
 
@@ -28614,19 +28647,27 @@ cp_parser_type_id_1 (cp_parser *parser, cp_parser_flags flags,
   if (type_specifier_seq.type == error_mark_node)
     return error_mark_node;
 
-  /* There might or might not be an abstract declarator.  */
-  cp_parser_parse_tentatively (parser);
-  /* Look for the declarator.  */
-  abstract_declarator
-    = cp_parser_declarator (parser, CP_PARSER_DECLARATOR_ABSTRACT,
-			    CP_PARSER_FLAGS_NONE, NULL,
-			    /*parenthesized_p=*/NULL,
-			    /*member_p=*/false,
-			    /*friend_p=*/false,
-			    /*static_p=*/false);
-  /* Check to see if there really was a declarator.  */
-  if (!cp_parser_parse_definitely (parser))
+  /* There might or might not be an abstract declarator.  Don't do this
+     if cp_parser_type_specifier_seq found function-contract-specifier.  */
+  if (contract_seen)
     abstract_declarator = nullptr;
+  else
+    {
+      cp_parser_parse_tentatively (parser);
+      /* Look for the declarator.  */
+      abstract_declarator
+	= cp_parser_declarator (parser, CP_PARSER_DECLARATOR_ABSTRACT,
+				is_trailing_return
+				? CP_PARSER_FLAGS_IN_TRAILING_RETURN
+				: CP_PARSER_FLAGS_NONE, NULL,
+				/*parenthesized_p=*/NULL,
+				/*member_p=*/false,
+				/*friend_p=*/false,
+				/*static_p=*/false);
+      /* Check to see if there really was a declarator.  */
+      if (!cp_parser_parse_definitely (parser))
+	abstract_declarator = nullptr;
+    }
 
   /* If we found * or & and similar after the type-specifier, it's not
      a type alias.  */
@@ -28755,9 +28796,12 @@ cp_parser_trailing_type_id (cp_parser *parser)
    If IS_TRAILING_RETURN is true, we are in a trailing-return-type,
    i.e. we've just seen "->".
 
-   Sets *TYPE_SPECIFIER_SEQ to represent the sequence.  */
+   Sets *TYPE_SPECIFIER_SEQ to represent the sequence.
 
-static void
+   Returns true if IS_TRAILING_RETURN and type-specifier-seq is
+   followed by function-contract-specifier.  */
+
+static bool
 cp_parser_type_specifier_seq (cp_parser* parser,
 			      cp_parser_flags flags,
 			      bool is_declaration,
@@ -28820,10 +28864,17 @@ cp_parser_type_specifier_seq (cp_parser* parser,
 	}
 
       /* We might have contract specifiers after a trailing return.  */
-      if (seen_type_specifier
+      if (flag_contracts
+	  && seen_type_specifier
 	  && is_trailing_return
+	  && (type_specifier_seq->type
+	      || decl_spec_seq_has_spec_p (type_specifier_seq, ds_long)
+	      || decl_spec_seq_has_spec_p (type_specifier_seq, ds_short)
+	      || decl_spec_seq_has_spec_p (type_specifier_seq, ds_unsigned)
+	      || decl_spec_seq_has_spec_p (type_specifier_seq, ds_signed)
+	      || decl_spec_seq_has_spec_p (type_specifier_seq, ds_complex))
 	  && cp_maybe_function_contract_specifier (parser))
-	break;
+	return true;
 
       /* record the token of the beginning of the type specifier seq,
          for error reporting purposes*/
@@ -28854,7 +28905,7 @@ cp_parser_type_specifier_seq (cp_parser* parser,
 	      parser->in_declarator_p = in_decl;
 
 	      type_specifier_seq->type = error_mark_node;
-	      return;
+	      return false;
 	    }
 	  /* If subsequent type-specifiers could not be found, the
 	     type-specifier-seq is complete.  */
@@ -28881,6 +28932,7 @@ cp_parser_type_specifier_seq (cp_parser* parser,
       if (is_declaration && !is_cv_qualifier)
 	flags |= CP_PARSER_FLAGS_NO_USER_DEFINED_TYPES;
     }
+  return false;
 }
 
 /* Return whether the function currently being declared has an associated
@@ -34578,6 +34630,45 @@ cp_parser_late_contracts (cp_parser *parser, tree fndecl)
   update_fn_contract_specifiers (fndecl, contracts);
 }
 
+/* Parse assertion control specifier.
+
+  assertion-control-specifier :
+    < id-expression >  */
+
+static tree
+cp_parser_assertion_control_specifier (cp_parser *parser)
+{
+  cp_parser_require (parser, CPP_LESS, RT_LESS);
+  bool is_template;
+  location_t loc = cp_lexer_peek_token (parser->lexer)->location;
+  tree id = cp_parser_id_expression (parser,
+				     /*template_keyword_p=*/false,
+				     /*check_dependency_p=*/true,
+				     /*template_p=*/&is_template,
+				     /*declarator_p=*/false,
+				     /*optional_p=*/false);
+  if (identifier_p (id))
+    {
+      tree ambiguous_decls;
+      tree decl = cp_parser_lookup_name (parser, id, none_type, is_template,
+					 /*is_namespace=*/false,
+					 /*check_dependency=*/true,
+					 &ambiguous_decls, loc);
+      if (decl == error_mark_node
+	  && ambiguous_decls == NULL_TREE
+	  && parser->scope != error_mark_node)
+	cp_parser_name_lookup_error (parser, id, decl, NLE_NULL, loc);
+      else if (is_template && VAR_P (decl))
+	check_template_keyword (decl);
+      id = decl;
+    }
+  parser->scope = NULL_TREE;
+  parser->object_scope = NULL_TREE;
+  parser->qualifying_scope = NULL_TREE;
+  cp_parser_require_end_of_template_parameter_list (parser);
+  return id;
+}
+
 static tree
 cp_parser_contract_assert (cp_parser *parser, cp_token *token)
 {
@@ -34593,6 +34684,10 @@ cp_parser_contract_assert (cp_parser *parser, cp_token *token)
 
   token = cp_lexer_consume_token (parser->lexer);
   location_t loc = token->location;
+
+  tree enforced = NULL_TREE;
+  if (cp_lexer_next_token_is (parser->lexer, CPP_LESS))
+    enforced = cp_parser_assertion_control_specifier (parser);
 
   location_t attrs_loc = cp_lexer_peek_token (parser->lexer)->location;
   tree std_attrs = cp_parser_std_attribute_spec_seq (parser);
@@ -34622,8 +34717,8 @@ cp_parser_contract_assert (cp_parser *parser, cp_token *token)
   gcc_checking_assert (scope_chain && scope_chain->bindings
 		       && scope_chain->bindings->kind == sk_contract);
   /* Build the contract.  */
-  tree contract = grok_contract (cont_assert, /*mode*/NULL_TREE,
-			    /*result*/NULL_TREE, condition, loc);
+  tree contract = grok_contract (cont_assert, /*mode*/enforced,
+				 /*result*/NULL_TREE, condition, loc);
   processing_postcondition = old_pc;
   pop_bindings_and_leave_scope ();
 
@@ -34674,12 +34769,29 @@ cp_maybe_function_contract_specifier (cp_parser *parser)
   if (!contract_name)
     return NULL_TREE;
 
-  size_t n = 2;
+  bool has_control = false;
+  iloc_sentinel ils (input_location);
+  if (cp_lexer_nth_token_is (parser->lexer, 2, CPP_LESS))
+    {
+      has_control = true;
+      cp_parser_parse_tentatively (parser);
+      cp_lexer_consume_token (parser->lexer);
+      if (!cp_parser_skip_entire_template_parameter_list (parser))
+	contract_name = NULL_TREE;
+    }
+
+  size_t n = 2 - has_control;
   if (cp_nth_tokens_can_be_std_attribute_p (parser, n))
     n = cp_parser_skip_std_attribute_spec_seq (parser, n);
-  if (cp_lexer_nth_token_is (parser->lexer, n, CPP_OPEN_PAREN))
-    return contract_name;
-  return NULL_TREE;
+  if (!cp_lexer_nth_token_is (parser->lexer, n, CPP_OPEN_PAREN))
+    contract_name = NULL_TREE;
+  if (has_control)
+    {
+      if (cp_parser_error_occurred (parser))
+	contract_name = NULL_TREE;
+      cp_parser_abort_tentative_parse (parser);
+    }
+  return contract_name;
 }
 
 /* Parse a contract specifier.
@@ -34688,9 +34800,11 @@ cp_maybe_function_contract_specifier (cp_parser *parser)
     precondition-specifier
     postcondition-specifier
   precondition-specifier :
-    pre attribute-specifier-seqopt ( conditional-expression )
+    pre assertion-control-specifieropt attribute-specifier-seqopt
+      ( conditional-expression )
   postcondition-specifier :
-    post attribute-specifier-seqopt ( result-name-introduceropt conditional-expression )
+    post assertion-control-specifieropt attribute-specifier-seqopt
+      ( result-name-introduceropt conditional-expression )
   result-name-introducer :
     attributed-identifier :
 
@@ -34708,6 +34822,10 @@ cp_parser_function_contract_specifier (cp_parser *parser)
   cp_lexer_consume_token (parser->lexer);
   location_t loc = token->location;
   bool postcondition_p = id_equal (contract_name, "post");
+
+  tree enforced = NULL_TREE;
+  if (cp_lexer_next_token_is (parser->lexer, CPP_LESS))
+    enforced = cp_parser_assertion_control_specifier (parser);
 
   location_t attrs_loc = cp_lexer_peek_token (parser->lexer)->location;
   tree std_attrs = cp_parser_std_attribute_spec_seq (parser);
@@ -34766,7 +34884,7 @@ cp_parser_function_contract_specifier (cp_parser *parser)
       /* And its corresponding contract.  */
       if (identifier)
 	identifier.maybe_add_location_wrapper ();
-      contract = grok_contract (contract_name, /*mode*/NULL_TREE, identifier,
+      contract = grok_contract (contract_name, /*mode*/enforced, identifier,
 				condition, loc);
     }
   else
@@ -34793,7 +34911,7 @@ cp_parser_function_contract_specifier (cp_parser *parser)
 	}
       cp_expr condition = cp_parser_conditional_expression (parser);
       /* Build the contract.  */
-      contract = grok_contract (contract_name, /*mode*/NULL_TREE, result,
+      contract = grok_contract (contract_name, /*mode*/enforced, result,
 				condition, loc);
       if (identifier)
 	--processing_template_decl;
@@ -38579,6 +38697,7 @@ set_and_check_decl_spec_loc (cp_decl_specifier_seq *decl_specs,
 	    "__complex",
 	    "constinit",
 	    "consteval",
+	    "_BitInt",
 	    "this"
 	  };
 	  gcc_rich_location richloc (location);
@@ -38917,11 +39036,13 @@ cp_parser_skip_to_end_of_template_parameter_list (cp_parser* parser)
 
 	case CPP_OPEN_PAREN:
 	case CPP_OPEN_SQUARE:
+	case CPP_OPEN_SPLICE:
 	  ++nesting_depth;
 	  break;
 
 	case CPP_CLOSE_PAREN:
 	case CPP_CLOSE_SQUARE:
+	case CPP_CLOSE_SPLICE:
 	  if (nesting_depth-- == 0)
 	    return false;
 	  break;

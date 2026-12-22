@@ -7006,7 +7006,7 @@ expand_builtin_atomic_fetch_op (machine_mode mode, tree exp, rtx target,
     CALL_EXPR_TAILCALL (exp) = 0;
 
   /* Expand the call here so we can emit trailing code.  */
-  ret = expand_call (exp, target, ignore);
+  ret = expand_call (exp, NULL_RTX, ignore);
 
   /* Replace the original function just in case it matters.  */
   TREE_OPERAND (addr, 0) = fndecl;
@@ -9607,13 +9607,14 @@ fold_builtin_abs (location_t loc, tree arg, tree type)
   return fold_build1_loc (loc, ABS_EXPR, type, arg);
 }
 
-/* Fold a call to builtin carg(a+bi) -> atan2(b,a).  */
+/* Fold a call to builtin carg(a+bi) -> atan2(b,a) iff we don't need errno.  */
 
 static tree
 fold_builtin_carg (location_t loc, tree arg, tree type)
 {
   if (validate_arg (arg, COMPLEX_TYPE)
-      && SCALAR_FLOAT_TYPE_P (TREE_TYPE (TREE_TYPE (arg))))
+      && SCALAR_FLOAT_TYPE_P (TREE_TYPE (TREE_TYPE (arg)))
+      && !flag_errno_math)
     {
       tree atan2_fn = mathfn_built_in (type, BUILT_IN_ATAN2);
 

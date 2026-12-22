@@ -191,7 +191,8 @@ get_reflection (location_t loc, tree t, reflect_kind kind/*=REFLECT_UNDEF*/)
   /* If lookup finds a declaration that replaced a using-declarator during
      a single search, R is ill-formed.  */
   else if (TREE_CODE (t) == USING_DECL
-	   || (TREE_CODE (t) == OVERLOAD && OVL_USING_P (t)))
+	   || (TREE_CODE (t) == OVERLOAD && OVL_USING_P (t))
+	   || (TREE_CODE (t) == BASELINK && BASELINK_USING_P (t)))
     {
       error_at (loc, "%<^^%> cannot be applied to a using-declaration");
       return error_mark_node;
@@ -3923,6 +3924,7 @@ eval_template_arguments_of (location_t loc, const constexpr_ctx *ctx, tree r,
 
   vec<constructor_elt, va_gc> *elts = nullptr;
   tree args = NULL_TREE;
+  r = MAYBE_BASELINK_FUNCTIONS (r);
   if (TYPE_P (r) && typedef_variant_p (r))
     {
       if (tree tinfo = TYPE_ALIAS_TEMPLATE_INFO (r))
@@ -5535,41 +5537,8 @@ eval_make_signed (location_t loc, const constexpr_ctx *ctx, tree type,
     return throw_exception (loc, ctx, "reflection represents non-integral "
 				      "or bool type", fun, non_constant_p,
 				      jump_target);
-  tree ret = type;
-  if (TREE_CODE (type) == ENUMERAL_TYPE
-      || TYPE_MAIN_VARIANT (type) == wchar_type_node
-      || TYPE_MAIN_VARIANT (type) == char8_type_node
-      || TYPE_MAIN_VARIANT (type) == char16_type_node
-      || TYPE_MAIN_VARIANT (type) == char32_type_node)
-    {
-      tree unit = TYPE_SIZE_UNIT (type);
-      tree types[] = {
-	signed_char_type_node,
-	short_integer_type_node,
-	integer_type_node,
-	long_integer_type_node,
-	long_long_integer_type_node };
-      ret = NULL_TREE;
-      for (unsigned i = 0; i < ARRAY_SIZE (types); ++i)
-	if (tree_int_cst_equal (TYPE_SIZE_UNIT (types[i]), unit))
-	  {
-	    ret = c_common_signed_or_unsigned_type (unsignedp, types[i]);
-	    break;
-	  }
-      if (!ret)
-	ret = c_common_type_for_size (TYPE_PRECISION (type), unsignedp);
-    }
-  else if (TYPE_MAIN_VARIANT (type) == char_type_node)
-    ret = unsignedp ? unsigned_char_type_node : signed_char_type_node;
-  else if (unsignedp ^ (!!TYPE_UNSIGNED (type)))
-    ret = c_common_signed_or_unsigned_type (unsignedp, type);
-  if (ret != type)
-    {
-      auto quals = cp_type_quals (type);
-      quals &= (TYPE_QUAL_CONST | TYPE_QUAL_VOLATILE);
-      ret = cp_build_qualified_type (ret, quals);
-    }
-  else
+  tree ret = finish_make_signed (type, unsignedp, tf_warning_or_error);
+  if (ret == type)
     ret = strip_typedefs (type);
   return get_reflection_raw (loc, ret);
 }
@@ -6656,7 +6625,7 @@ eval_reflect_constant_string (location_t loc, const constexpr_ctx *ctx,
   tree decl = get_template_parm_object (str,
 					mangle_template_parm_object (str));
   DECL_MERGEABLE (decl) = 1;
-  return get_reflection_raw (loc, decl);
+  return get_reflection_raw (loc, decl, REFLECT_OBJECT);
 }
 
 /* Implement std::meta::reflect_constant_array.
@@ -6685,7 +6654,7 @@ eval_reflect_constant_array (location_t loc, const constexpr_ctx *ctx,
   tree decl = get_template_parm_object (str,
 					mangle_template_parm_object (str));
   DECL_MERGEABLE (decl) = 1;
-  return get_reflection_raw (loc, decl);
+  return get_reflection_raw (loc, decl, REFLECT_OBJECT);
 }
 
 /* Return CURRENT-SCOPE(P).  */
@@ -8909,14 +8878,31 @@ splice (tree refl)
 
 static bool consteval_only_p (tree, hash_set<tree> &);
 
+/* If T is the address of, or a pointer to member for, an immediate
+   function, return that function.  Otherwise return NULL_TREE.  */
+
+static tree
+immediate_fn_of (tree t)
+{
+  tree fn;
+  STRIP_ANY_LOCATION_WRAPPER (t);
+  if (TREE_CODE (t) == ADDR_EXPR && !ADDR_EXPR_DENOTES_CALL_P (t))
+    fn = TREE_OPERAND (t, 0);
+  else if (TREE_CODE (t) == PTRMEM_CST)
+    fn = PTRMEM_CST_MEMBER (t);
+  else
+    return NULL_TREE;
+
+  if (TREE_CODE (fn) == FUNCTION_DECL && DECL_IMMEDIATE_FUNCTION_P (fn))
+    return fn;
+  return NULL_TREE;
+}
+
 /* True if T is a consteval-only value as per [expr.const.const]/1:
    A consteval-only value is either
    -- a reflection value that is not the null reflection value or
    -- a pointer or pointer-to-member that points to an immediate function
-      or to or past the end of an immediate object.
-
-   This function doesn't look for an immediate function; for that, see
-   find_immediate_fndecl.  */
+      or to or past the end of an immediate object.  */
 
 static bool
 consteval_only_value_p (tree t, hash_set<tree> &seen)
@@ -8924,6 +8910,9 @@ consteval_only_value_p (tree t, hash_set<tree> &seen)
   STRIP_NOPS (t);
 
   if (REFLECT_EXPR_P (t) && !null_reflection_p (t))
+    return true;
+
+  if (immediate_fn_of (t))
     return true;
 
   switch (TREE_CODE (t))
@@ -8939,19 +8928,30 @@ consteval_only_value_p (tree t, hash_set<tree> &seen)
   return false;
 }
 
+/* Return true if objects of type TYPE can possibly have consteval-only
+   values.  */
+
+static bool
+type_can_have_consteval_only_values (tree type)
+{
+  type = strip_array_types (type);
+  return (AGGREGATE_TYPE_P (type)
+	  || INDIRECT_TYPE_P (type)
+	  || REFLECTION_TYPE_P (type));
+}
+
 /* Return true if T is an immediate object as per [expr.const.const]/2:
    An object is an immediate object if its complete object has
    -- a constituent value that is consteval-only or
    -- a constituent reference that refers to an immediate object or
    immediate function.
 
-   Also return true for consteval-only values.  This doesn't check for
-   immediate functions.  */
+   Also return true for consteval-only values.  */
 
 static bool
 consteval_only_p (tree t, hash_set<tree> &seen)
 {
-  if (!flag_reflection || !t || t == error_mark_node)
+  if (!t || t == error_mark_node)
     return false;
 
   /* Say that the wrapper itself is consteval-only so that
@@ -8974,7 +8974,23 @@ consteval_only_p (tree t, hash_set<tree> &seen)
   /* Pull out the initializer.  Don't call fold_non_dependent_expr and
      similar here because that could prematurely instantiate things.  */
   if (VAR_P (t))
-    t = DECL_INITIAL (t);
+    {
+      /* Vtables, VTTs and typeinfo objects aren't objects with constituent
+	 values.  We mark them as DECL_DECLARED_CONSTEXPR_P so that the
+	 constexpr code can evaluate them.  Note that consteval entries are
+	 cleared before they're emitted in clear_consteval_vfns.  */
+      if (DECL_VIRTUAL_P (t)
+	  || DECL_TINFO_P (t)
+	  /* Only objects associated with constexpr variables or template
+	     parameter objects can be immediate objects ([expr.const.const]/3).
+	     get_template_parm_object marks DECL_NTTP_OBJECT_P as
+	     DECL_DECLARED_CONSTEXPR_P.  */
+	  || !DECL_DECLARED_CONSTEXPR_P (t))
+	return false;
+      t = (DECL_NTTP_OBJECT_P (t)
+	   ? tparm_object_argument (t)
+	   : DECL_INITIAL (t));
+    }
 
   if (t && TREE_CODE (t) == TARGET_EXPR)
     t = TARGET_EXPR_INITIAL (t);
@@ -8995,6 +9011,15 @@ consteval_only_p (tree t, hash_set<tree> &seen)
 bool
 consteval_only_p (tree t)
 {
+  if (cxx_dialect < cxx20 || !t)
+    return false;
+
+  /* Bail early if a tree of these types can't be consteval-only.  */
+  if (!TYPE_P (t))
+    if (tree type = TREE_TYPE (t))
+      if (!type_can_have_consteval_only_values (type))
+	return false;
+
   hash_set<tree> seen;
   return consteval_only_p (t, seen);
 }
@@ -9161,13 +9186,14 @@ check_out_of_consteval_use_r (tree *tp, int *walk_subtrees, void *pset_)
        auto z = r;
      }
 
-   is OK.  If COMPLAIN, emit an error; otherwise we're in the search-only
-   mode.  Return true if we found a problematic expression.  */
+   is OK.  ORIGIN, if non-null, is the VAR_DECL whose initializer is being
+   checked, or the immediate invocation that produced EXPR.  Return true if
+   we found a problematic expression.  */
 
 bool
-check_out_of_consteval_use (tree expr, bool complain/*=true*/)
+check_out_of_consteval_use (tree expr, tree origin/*=NULL_TREE*/)
 {
-  if (!flag_reflection || in_immediate_context () || expr == NULL_TREE)
+  if (cxx_dialect < cxx20 || in_immediate_context () || expr == NULL_TREE)
     return false;
 
   if (VAR_P (expr) && DECL_DECLARED_CONSTEXPR_P (expr))
@@ -9176,10 +9202,33 @@ check_out_of_consteval_use (tree expr, bool complain/*=true*/)
   hash_set<tree> pset;
   if (tree t = cp_walk_tree (&expr, check_out_of_consteval_use_r, &pset, &pset))
     {
-      if (complain)
-	error_at (cp_expr_loc_or_loc (t, cp_expr_loc_or_input_loc (expr)),
-		  "consteval-only value outside an immediate function "
-		  "context");
+      auto_diagnostic_group d;
+      auto kind = diagnostics::kind::note;
+      tree imm_fn = immediate_fn_of (t);
+
+      if (origin && VAR_P (origin))
+	{
+	  error_at (DECL_SOURCE_LOCATION (origin),
+		    "initializer of non-%<constexpr%> variable %qD uses "
+		    "a consteval-only value", origin);
+	  if (potential_constant_expression (expr))
+	    inform (DECL_SOURCE_LOCATION (origin), "add %<constexpr%>");
+	}
+      else if (origin || !imm_fn)
+	{
+	  const location_t loc
+	    = (origin
+	       ? cp_expr_loc_or_input_loc (origin)
+	       : cp_expr_loc_or_loc (t, cp_expr_loc_or_input_loc (expr)));
+	  error_at (loc, "consteval-only value outside an immediate "
+		    "function context");
+	}
+      else
+	kind = diagnostics::kind::error;
+
+      if (imm_fn)
+	taking_address_of_imm_fn_error (t, imm_fn, kind);
+
       return true;
     }
 

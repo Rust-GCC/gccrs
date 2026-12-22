@@ -233,10 +233,8 @@ linear_loads_p (slp_tree_to_load_perm_map_t *perm_cache, slp_tree root)
     {
       complex_perm_kinds_t res = linear_loads_p (perm_cache, child);
       kind = vect_merge_perms (kind, res);
-      /* Unknown and Top are not valid on blends as they produce no permute.  */
-      retval = kind;
-      if (kind == PERM_UNKNOWN || kind == PERM_TOP)
-	return retval;
+      if (kind == PERM_UNKNOWN)
+	break;
     }
 
   retval = kind;
@@ -732,12 +730,17 @@ is_eq_or_top (slp_tree_to_load_perm_map_t *perm_cache,
 
 enum _conj_status { CONJ_NONE, CONJ_FST, CONJ_SND };
 
+/* Return true if lane 2 * K + J of A can hold element PA[J] (0 for the real
+   part, 1 for the imaginary part) of complex value K and lane 2 * K + J of B
+   element PB[J] of the same value.  Cache the result in COMPAT_CACHE.  */
+
 static inline bool
 compatible_complex_nodes_p (slp_compat_nodes_map_t *compat_cache,
 			    slp_tree a, int *pa, slp_tree b, int *pb)
 {
   bool *tmp;
-  std::pair<slp_tree, slp_tree> key = std::make_pair(a, b);
+  auto key = std::make_pair (std::make_pair (a, b),
+			     pa[0] | pa[1] << 1 | pb[0] << 2 | pb[1] << 3);
   if ((tmp = compat_cache->get (key)) != NULL)
     return *tmp;
 
@@ -756,22 +759,29 @@ compatible_complex_nodes_p (slp_compat_nodes_map_t *compat_cache,
       unsigned group_size = SLP_TREE_LANES (a);
       gcc_assert (SLP_TREE_SCALAR_OPS (a).length () == group_size
 		  && SLP_TREE_SCALAR_OPS (b).length () == group_size);
-      for (unsigned i = 0; i < group_size; i++)
+      gcc_checking_assert (group_size % 2 == 0);
+      for (unsigned i = 0; i < group_size; i += 2)
 	{
-	  tree op1 = SLP_TREE_SCALAR_OPS (a)[pa[i % 2]];
-	  tree op2 = SLP_TREE_SCALAR_OPS (b)[pb[i % 2]];
-	  if (!operand_equal_p (op1, op2, 0))
-	    return false;
+	  tree elt[2] = {};
+	  for (unsigned j = 0; j < 4; j++)
+	    {
+	      tree op = (j < 2 ? SLP_TREE_SCALAR_OPS (a)[i + j]
+			 : SLP_TREE_SCALAR_OPS (b)[i + j - 2]);
+	      int e = j < 2 ? pa[j] : pb[j - 2];
+	      gcc_checking_assert (op);
+	      if (!elt[e])
+		elt[e] = op;
+	      else if (!operand_equal_p (elt[e], op, 0))
+		return false;
+	    }
 	}
 
       compat_cache->put (key, true);
       return true;
     }
 
-  if (SLP_TREE_PERMUTE_P (a) != SLP_TREE_PERMUTE_P (b))
+  if (SLP_TREE_PERMUTE_P (a) || SLP_TREE_PERMUTE_P (b))
     return false;
-  else if (SLP_TREE_PERMUTE_P (a))
-    ;
   else
     {
       auto a_stmt = STMT_VINFO_STMT (SLP_TREE_REPRESENTATIVE (a));
@@ -784,28 +794,27 @@ compatible_complex_nodes_p (slp_compat_nodes_map_t *compat_cache,
       if (gimple_num_args (a_stmt) != gimple_num_args (b_stmt))
 	return false;
 
+      if (!types_compatible_p (TREE_TYPE (gimple_get_lhs (a_stmt)),
+			       TREE_TYPE (gimple_get_lhs (b_stmt))))
+	return false;
+
       /* At this point, a and b are known to be the same gimple operations.  */
       if (is_gimple_call (a_stmt))
 	{
 	  if (!compatible_calls_p (dyn_cast <gcall *> (a_stmt),
-				   dyn_cast <gcall *> (b_stmt), false))
+				   dyn_cast <gcall *> (b_stmt), false)
+	      || gimple_call_internal_p (a_stmt, IFN_VEC_ADDSUB)
+	      || gimple_call_internal_p (a_stmt, IFN_VEC_FMADDSUB)
+	      || gimple_call_internal_p (a_stmt, IFN_VEC_FMSUBADD))
 	    return false;
 	}
       else if (!is_gimple_assign (a_stmt))
 	return false;
-      else
-	{
-	  tree_code acode = gimple_assign_rhs_code (a_stmt);
-	  tree_code bcode = gimple_assign_rhs_code (b_stmt);
-	  if ((acode == REALPART_EXPR || acode == IMAGPART_EXPR)
-	      && (bcode == REALPART_EXPR || bcode == IMAGPART_EXPR)
-	      && operand_equal_p (TREE_OPERAND (gimple_assign_rhs1 (a_stmt), 0),
-				  TREE_OPERAND (gimple_assign_rhs1 (b_stmt), 0)))
-	    return true;
-
-	  if (acode != bcode)
-	    return false;
-	}
+      else if (gimple_assign_rhs_code (a_stmt)
+	       != gimple_assign_rhs_code (b_stmt)
+	       && (!STMT_VINFO_DATA_REF (SLP_TREE_REPRESENTATIVE (a))
+		   || !STMT_VINFO_DATA_REF (SLP_TREE_REPRESENTATIVE (b))))
+	return false;
 
       if (!STMT_VINFO_DATA_REF (SLP_TREE_REPRESENTATIVE (a))
 	  || !STMT_VINFO_DATA_REF (SLP_TREE_REPRESENTATIVE (b)))
@@ -828,14 +837,15 @@ compatible_complex_nodes_p (slp_compat_nodes_map_t *compat_cache,
 	}
       else
 	{
-	  auto dr1 = STMT_VINFO_DATA_REF (SLP_TREE_REPRESENTATIVE (a));
-	  auto dr2 = STMT_VINFO_DATA_REF (SLP_TREE_REPRESENTATIVE (b));
-	  /* Don't check the last dimension as that's checked by the lineary
-	     checks.  This check is also much stricter than what we need
-	     because it doesn't consider loading from adjacent elements
-	     in the same struct as loading from the same base object.
-	     But for now, I'll play it safe.  */
-	  if (!same_data_refs (dr1, dr2, 1))
+	  /* The load permutations, checked by linear_loads_p, give the
+	     lanes within the group.  */
+	  stmt_vec_info a_rep = SLP_TREE_REPRESENTATIVE (a);
+	  stmt_vec_info b_rep = SLP_TREE_REPRESENTATIVE (b);
+	  if (STMT_VINFO_GROUPED_ACCESS (a_rep)
+	      ? (!STMT_VINFO_GROUPED_ACCESS (b_rep)
+		 || DR_GROUP_FIRST_ELEMENT (a_rep)
+		    != DR_GROUP_FIRST_ELEMENT (b_rep))
+	      : a_rep != b_rep)
 	    return false;
 	}
     }

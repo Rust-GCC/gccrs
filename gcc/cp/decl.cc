@@ -6153,8 +6153,6 @@ cp_make_fname_decl (location_t loc, tree id, int type_dep)
 
   SET_DECL_VALUE_EXPR (decl, init);
   DECL_HAS_VALUE_EXPR_P (decl) = 1;
-  /* For decl_constant_var_p.  */
-  DECL_INITIALIZED_BY_CONSTANT_EXPRESSION_P (decl) = 1;
 
   if (current_function_decl)
     {
@@ -7843,6 +7841,7 @@ reshape_init_array_1 (tree elt_type, tree max_index, reshape_iter *d,
       check_array_designated_initializer (d->cur, index);
       if (TREE_CODE (d->cur->value) == RAW_DATA_CST
 	  && (TREE_CODE (elt_type) == INTEGER_TYPE
+	      || TREE_CODE (elt_type) == BITINT_TYPE
 	      || is_byte_access_type (elt_type))
 	  && TYPE_PRECISION (elt_type) == CHAR_BIT
 	  && (!sized_array_p || index < max_index_cst)
@@ -9119,7 +9118,7 @@ make_rtl_for_nonlocal_decl (tree decl, tree init, const char* asmspec)
   if (DECL_FUNCTION_SCOPE_P (decl) && !TREE_STATIC (decl))
     return;
 
-  /* Don't output reflection variables.  */
+  /* Don't output immediate variables.  */
   if (consteval_only_p (decl))
     {
       /* Disable assemble_variable.  */
@@ -10227,7 +10226,6 @@ cp_finish_decl (tree decl, tree init, bool init_const_expr_p,
 	    }
 	  /* And make sure it's in the symbol table for
 	     c_parse_final_cleanups to find.  */
-	  gcc_checking_assert (!consteval_only_p (decl));
 	  varpool_node::get_create (decl);
 	}
 
@@ -14390,6 +14388,7 @@ grokdeclarator (const cp_declarator *declarator,
   bool constexpr_p = decl_spec_seq_has_spec_p (declspecs, ds_constexpr);
   bool constinit_p = decl_spec_seq_has_spec_p (declspecs, ds_constinit);
   bool consteval_p = decl_spec_seq_has_spec_p (declspecs, ds_consteval);
+  bool bitint_p = decl_spec_seq_has_spec_p (declspecs, ds_bitint);
   bool late_return_type_p = false;
   bool array_parameter_p = false;
   tree reqs = NULL_TREE;
@@ -14911,15 +14910,19 @@ grokdeclarator (const cp_declarator *declarator,
 	complain_about_incompatible_declspecs
 	  ("long", declspecs->locations[ds_long],
 	   "short", declspecs->locations[ds_short]);
-      else if (TREE_CODE (type) != INTEGER_TYPE
+      else if ((TREE_CODE (type) != INTEGER_TYPE
+		&& TREE_CODE (type) != BITINT_TYPE)
 	       || type == char8_type_node
 	       || type == char16_type_node
 	       || type == char32_type_node
 	       || ((long_p || short_p)
-		   && (explicit_char || explicit_intN)))
+		   && (explicit_char
+		       || explicit_intN
+		       || TREE_CODE (type) == BITINT_TYPE)))
 	error_at (loc, "%qs specified with %qT", key, type);
       else if (!explicit_int && !defaulted_int
-	       && !explicit_char && !explicit_intN)
+	       && !explicit_char && !explicit_intN
+	       && !bitint_p)
 	{
 	  if (typedef_decl)
 	    {
@@ -14982,6 +14985,16 @@ grokdeclarator (const cp_declarator *declarator,
 	type = short_unsigned_type_node;
       else if (type == char_type_node)
 	type = unsigned_char_type_node;
+      else if (TREE_CODE (type) == BITINT_TYPE)
+	{
+	  if (TYPE_PRECISION (type))
+	    type = c_common_unsigned_type (type);
+	  else
+	    {
+	      type = build_distinct_type_copy (type);
+	      TYPE_UNSIGNED (type) = 1;
+	    }
+	}
       else if (typedef_decl)
 	type = c_common_unsigned_type (type);
       else
@@ -15372,6 +15385,8 @@ grokdeclarator (const cp_declarator *declarator,
 
   /* Skip over build_memfn_type when a FUNCTION_DECL is an xobj memfn.  */
   bool is_xobj_member_function = false;
+  /* The outermost function-declarator.  */
+  const cp_declarator *outer_fn = nullptr;
   /* Determine the type of the entity declared by recurring on the
      declarator.  */
   for (; declarator; declarator = declarator->declarator)
@@ -15468,8 +15483,6 @@ grokdeclarator (const cp_declarator *declarator,
 
 	    /* Pick up type qualifiers which should be applied to `this'.  */
 	    memfn_quals = declarator->u.function.qualifiers;
-	    /* Pick up virt-specifiers.  */
-            virt_specifiers = declarator->u.function.virt_specifiers;
 	    /* And ref-qualifier, too */
 	    rqual = declarator->u.function.ref_qualifier;
 	    /* And tx-qualifier.  */
@@ -15566,9 +15579,28 @@ grokdeclarator (const cp_declarator *declarator,
 			"valid explicit object parameter declared here");
 	    }
 
-	    if (reqs)
-	      error_at (location_of (reqs), "requires-clause on return type");
-	    reqs = declarator->u.function.requires_clause;
+	    /* These are parsed in cp_parser_direct_declarator but in the
+	       standard are part of init-declarator et al, so we should only
+	       see them on the outermost function-declarator.  */
+	    if (!outer_fn)
+	      {
+		outer_fn = declarator;
+		reqs = declarator->u.function.requires_clause;
+		virt_specifiers = declarator->u.function.virt_specifiers;
+		contract_specifiers
+		  = declarator->u.function.contract_specifiers;
+	      }
+	    else
+	      {
+		if (tree r = declarator->u.function.requires_clause)
+		  error_at (location_of (r),
+			    "requires-clause on inner declarator");
+		if (declarator->u.function.virt_specifiers)
+		  error ("virt-specifier on inner declarator");
+		if (tree c = declarator->u.function.contract_specifiers)
+		  error_at (get_contract_end_loc (c),
+			    "contract on inner declarator");
+	      }
 
 	    /* Say it's a definition only for the CALL_EXPR
 	       closest to the identifier.  */
@@ -15947,13 +15979,6 @@ grokdeclarator (const cp_declarator *declarator,
 		else
 		  returned_attrs = attr_chainon (returned_attrs, att);
 	      }
-
-	    /* Actually apply the contract specifiers to the declaration.  */
-	    if (flag_contracts)
-	      contract_specifiers
-		= contract_specifiers_concat
-		    (contract_specifiers,
-		     declarator->u.function.contract_specifiers);
 
 	    if (attrs)
 	      /* [dcl.fct]/2:
@@ -16431,6 +16456,11 @@ grokdeclarator (const cp_declarator *declarator,
 
       if (reqs)
 	error_at (location_of (reqs), "requires-clause on typedef");
+      if (virt_specifiers)
+	error ("virt-specifier on typedef");
+      if (contract_specifiers)
+	error_at (get_contract_end_loc (contract_specifiers),
+		  "contract on typedef");
 
       if (id_declarator && declarator->u.id.qualifying_scope)
 	{
@@ -16608,6 +16638,11 @@ grokdeclarator (const cp_declarator *declarator,
 
       if (reqs)
 	error_at (location_of (reqs), "requires-clause on type-id");
+      if (virt_specifiers)
+	error ("virt-specifier on type-id");
+      if (contract_specifiers)
+	error_at (get_contract_end_loc (contract_specifiers),
+		  "contract on type-id");
 
       return type;
     }
@@ -16634,6 +16669,12 @@ grokdeclarator (const cp_declarator *declarator,
 	error_at (location_of (reqs),
 		  "requires-clause on declaration of non-function type %qT",
 		  type);
+      if (virt_specifiers)
+	error ("virt-specifier on declaration of non-function type %qT",
+	       type);
+      if (contract_specifiers)
+	error_at (get_contract_end_loc (contract_specifiers),
+		  "contract on declaration of non-function type %qT", type);
     }
 
   /* We don't check parameter types here because we can emit a better
@@ -16652,6 +16693,14 @@ grokdeclarator (const cp_declarator *declarator,
     {
       if (ctype || in_namespace)
 	error ("cannot use %<::%> in parameter declaration");
+
+      if (reqs)
+	error_at (location_of (reqs), "requires-clause on parameter");
+      if (virt_specifiers)
+	error ("virt-specifier on parameter");
+      if (contract_specifiers)
+	error_at (get_contract_end_loc (contract_specifiers),
+		  "contract on parameter");
 
       tree auto_node = type_uses_auto (type);
       if (auto_node && !(cxx_dialect >= cxx17 && template_parm_flag))

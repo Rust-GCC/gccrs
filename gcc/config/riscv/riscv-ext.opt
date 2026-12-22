@@ -360,6 +360,8 @@ Mask(ZHINXMIN) Var(riscv_zinx_subext)
 
 Mask(ZVABD) Var(riscv_zvabd_subext)
 
+Mask(SDEXT) Var(riscv_sd_subext)
+
 Mask(SDTRIG) Var(riscv_sd_subext)
 
 Mask(SHA) Var(riscv_sh_subext)
@@ -394,11 +396,17 @@ Mask(SMMPM) Var(riscv_sm_subext)
 
 Mask(SMNPM) Var(riscv_sm_subext)
 
+Mask(SMPMPMT) Var(riscv_sm_subext)
+
+Mask(SMPMPDELEG) Var(riscv_sm_subext)
+
 Mask(SMRNMI) Var(riscv_sm_subext)
 
 Mask(SMSTATEEN) Var(riscv_sm_subext)
 
 Mask(SMDBLTRP) Var(riscv_sm_subext)
+
+Mask(SS) Var(riscv_ss_subext)
 
 Mask(SSAIA) Var(riscv_ss_subext)
 
@@ -417,6 +425,10 @@ Mask(SSCSRIND) Var(riscv_ss_subext)
 Mask(SSNPM) Var(riscv_ss_subext)
 
 Mask(SSPM) Var(riscv_ss_subext)
+
+Mask(SSPMP) Var(riscv_ss_subext)
+
+Mask(SSPMPEN) Var(riscv_ss_subext)
 
 Mask(SSQOSID) Var(riscv_ss_subext)
 
@@ -519,4 +531,6 @@ Mask(XSMTVDOT) Var(riscv_xsmt_subext)
 Mask(XSMTVDOTII) Var(riscv_xsmt_subext)
 
 Mask(XXTVARITH) Var(riscv_xxt_subext)
+
+Mask(XXTVCODER) Var(riscv_xxt_subext)
 

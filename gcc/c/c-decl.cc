@@ -2058,6 +2058,25 @@ validate_proto_after_old_defn (tree newdecl, tree newtype, tree oldtype)
 #undef END_OF_ARGLIST
 }
 
+/* Return true if DECL is a definition: it has an initializer or body,
+   or is an alias or weakref.  C23 makes it clear that thread-local
+   declarations without extern are definitions, not tentative
+   definitions, whether or not they have initializers.  The wording
+   before C23 was unclear; literally it would have made uninitialized
+   thread-local declarations into tentative definitions only if they
+   also used static, but without saying explicitly whether or not other
+   cases count as definitions at all.  */
+
+static bool
+c_decl_defined_p (tree decl)
+{
+  return (DECL_INITIAL (decl)
+	  || lookup_attribute ("alias", DECL_ATTRIBUTES (decl))
+	  || (flag_isoc23
+	      && VAR_P (decl)
+	      && C_DECL_THREAD_LOCAL_DEF_P (decl)));
+}
+
 /* Subroutine of diagnose_mismatched_decls.  Report the location of DECL,
    first in a pair of mismatched declarations, using the diagnostic
    function DIAG.  */
@@ -2068,7 +2087,7 @@ locate_old_decl (tree decl)
       && fndecl_built_in_p (decl)
       && !C_DECL_DECLARED_BUILTIN (decl))
     ;
-  else if (DECL_INITIAL (decl))
+  else if (c_decl_defined_p (decl))
     inform (input_location,
 	    "previous definition of %q+D with type %qT",
 	    decl, TREE_TYPE (decl));
@@ -2616,20 +2635,8 @@ diagnose_mismatched_decls (tree newdecl, tree olddecl,
 	  return false;
 	}
 
-      /* Multiple initialized definitions are not allowed (6.9p3,5).
-	 For this purpose, C23 makes it clear that thread-local
-	 declarations without extern are definitions, not tentative
-	 definitions, whether or not they have initializers.  The
-	 wording before C23 was unclear; literally it would have made
-	 uninitialized thread-local declarations into tentative
-	 definitions only if they also used static, but without saying
-	 explicitly whether or not other cases count as
-	 definitions at all.  */
-      if ((DECL_INITIAL (newdecl) && DECL_INITIAL (olddecl))
-	  || (flag_isoc23
-	      && DECL_THREAD_LOCAL_P (newdecl)
-	      && !DECL_EXTERNAL (newdecl)
-	      && !DECL_EXTERNAL (olddecl)))
+      /* Multiple definitions are not allowed (6.9p3,5).  */
+      if (c_decl_defined_p (newdecl) && c_decl_defined_p (olddecl))
 	{
 	  auto_diagnostic_group d;
 	  error ("redefinition of %q+D", newdecl);
@@ -2769,7 +2776,7 @@ diagnose_mismatched_decls (tree newdecl, tree olddecl,
 	   && TREE_ASM_WRITTEN (olddecl) && !TREE_ASM_WRITTEN (newdecl))
       /* Don't warn about a variable definition following a declaration.  */
       && !(VAR_P (newdecl)
-	   && DECL_INITIAL (newdecl) && !DECL_INITIAL (olddecl)))
+	   && c_decl_defined_p (newdecl) && !c_decl_defined_p (olddecl)))
     {
       warned = warning (OPT_Wredundant_decls, "redundant redeclaration of %q+D",
 			newdecl);
@@ -2943,7 +2950,7 @@ merge_decls (tree newdecl, tree olddecl, tree newtype, tree oldtype)
 	   && !DECL_IN_SYSTEM_HEADER (olddecl))
     DECL_SOURCE_LOCATION (olddecl) = DECL_SOURCE_LOCATION (newdecl);
   else if ((DECL_INITIAL (newdecl) == NULL_TREE
-	    && DECL_INITIAL (olddecl) != NULL_TREE)
+	    && c_decl_defined_p (olddecl))
 	   || (old_is_prototype && !new_is_prototype
 	       && !C_DECL_BUILTIN_PROTOTYPE (olddecl)))
     DECL_SOURCE_LOCATION (newdecl) = DECL_SOURCE_LOCATION (olddecl);
@@ -2964,6 +2971,8 @@ merge_decls (tree newdecl, tree olddecl, tree newtype, tree oldtype)
   /* Merge the threadprivate attribute.  */
   if (VAR_P (olddecl) && C_DECL_THREADPRIVATE_P (olddecl))
     C_DECL_THREADPRIVATE_P (newdecl) = 1;
+  if (VAR_P (olddecl) && C_DECL_THREAD_LOCAL_DEF_P (olddecl))
+    C_DECL_THREAD_LOCAL_DEF_P (newdecl) = 1;
 
   if (HAS_DECL_ASSEMBLER_NAME_P (olddecl))
     {
@@ -7142,6 +7151,14 @@ grokdeclarator (const struct c_declarator *declarator,
   if (declspecs->atomic_p && TREE_CODE (type) == ARRAY_TYPE)
     error_at (loc, "%<_Atomic%>-qualified array type");
 
+  if (funcdef_flag
+      && storage_class == csc_extern
+      && current_scope != file_scope)
+    {
+      error_at (loc, "nested function %qE declared %<extern%>", name);
+      storage_class = csc_none;
+    }
+
   /* Warn about storage classes that are invalid for certain
      kinds of declarations (parameters, typenames, etc.).  */
 
@@ -7234,17 +7251,12 @@ grokdeclarator (const struct c_declarator *declarator,
 	pedwarn (input_location, OPT_Wpedantic,
 		 "file-scope declaration of %qE specifies %<register%>", name);
     }
-  else
+  else if (threadp && storage_class == csc_none)
     {
-      if (storage_class == csc_extern && funcdef_flag)
-	error_at (loc, "nested function %qE declared %<extern%>", name);
-      else if (threadp && storage_class == csc_none)
-	{
-	  error_at (loc, "function-scope %qE implicitly auto and declared "
-		    "%qs", name,
-		    declspecs->thread_gnu_p ? "__thread" : "_Thread_local");
-	  threadp = false;
-	}
+      error_at (loc, "function-scope %qE implicitly auto and declared "
+		"%qs", name,
+		declspecs->thread_gnu_p ? "__thread" : "_Thread_local");
+      threadp = false;
     }
 
   /* Now figure out the structure of the declarator proper.
@@ -8406,7 +8418,10 @@ grokdeclarator (const struct c_declarator *declarator,
 	// warnings due to lack of thread storage duration.  It will
 	// be updated by c_decl_attributes later.
 	if (threadp)
-	  set_decl_tls_model (decl, TLS_MODEL_REAL);
+	  {
+	    set_decl_tls_model (decl, TLS_MODEL_REAL);
+	    C_DECL_THREAD_LOCAL_DEF_P (decl) = storage_class != csc_extern;
+	  }
       }
 
     if ((storage_class == csc_extern

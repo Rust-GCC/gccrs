@@ -1,7 +1,6 @@
 // PR c++/125820
 // P4101R1, Consteval-only Values for C++26
 // { dg-do compile { target c++26 } }
-// { dg-additional-options "-freflection" }
 
 using info = decltype(^^::);
 
@@ -14,11 +13,11 @@ static_assert (p[2] == ^^V::c);
 static_assert (varr[0] == ^^V::a);
 
 constexpr info arr[] = { ^^int, ^^double };
-auto q = &arr[0]; // { dg-error ".q. is initialized with a consteval-only value but is not declared .constexpr." }
+auto q = &arr[0]; // { dg-error ".q. uses a consteval-only value" }
 
 void
 fn ()
 {
-  auto r = arr; // { dg-error ".r. is initialized with a consteval-only value but is not declared .constexpr." }
+  auto r = arr; // { dg-error ".r. uses a consteval-only value" }
   (void) r;
 }

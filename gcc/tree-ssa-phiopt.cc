@@ -410,6 +410,11 @@ factor_out_conditional_operation (edge e0, edge e1, basic_block merge,
   /* Check if arg0 is an SSA_NAME and the stmt which defines arg0 is
      an unary operation.  */
   arg0_def_stmt = SSA_NAME_DEF_STMT (arg0);
+
+  // Don't factor out stmts that could throw
+  if (stmt_could_throw_p (cfun, arg0_def_stmt))
+    return false;
+
   if (!gimple_extract_op (arg0_def_stmt, &arg0_op))
     return false;
 
@@ -432,6 +437,10 @@ factor_out_conditional_operation (edge e0, edge e1, basic_block merge,
     {
       /* Check if arg1 is an SSA_NAME.  */
       arg1_def_stmt = SSA_NAME_DEF_STMT (arg1);
+      // Don't factor out stmts that could throw
+      if (stmt_could_throw_p (cfun, arg1_def_stmt))
+	return false;
+
       if (!gimple_extract_op (arg1_def_stmt, &arg1_op))
 	return false;
       if (arg1_op.code != arg0_op.code)
@@ -4578,9 +4587,14 @@ factor_out_conditional_load (edge e0, edge e1, basic_block merge, gphi *phi,
      newptr = p0;
 
   /* Build the combined load RES = *PTR, reusing the PHI result so any range
-     info on it is preserved (as factor_out_conditional_operation does).  */
+     info on it is preserved (as factor_out_conditional_operation does).
+     Keep a TARGET_MEM_REF even without an index if either load was one:
+     IVOPTs creates TARGET_MEM_REF bases that may point outside of the
+     accessed object, which is not valid for a MEM_REF (see
+     create_mem_ref_raw).  */
   tree nref;
-  if (index || step || index2)
+  if (TREE_CODE (ref0) == TARGET_MEM_REF
+      || TREE_CODE (ref1) == TARGET_MEM_REF)
     nref = build5 (TARGET_MEM_REF, TREE_TYPE (ref0), newptr,
 		   newindex, index, step, index2);
   else

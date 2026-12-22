@@ -1485,7 +1485,7 @@ public:
   {
     tree arg = gimple_call_arg (f.call, 0);
     tree arg_type = TREE_TYPE (arg);
-    tree ret_type = TREE_TYPE (f.lhs ());
+    tree ret_type = f.ret_type;
     const auto &to = f.type_suffix (0);
     const auto &from = f.type_suffix (1);
     if (!VECTOR_TYPE_P (arg_type) || !VECTOR_TYPE_P (ret_type))
@@ -2111,6 +2111,48 @@ struct gimple_fused_mla : public gimple_function_base
 };
 template <arith_kind kind> using gimple_fma = gimple_fused_mla<kind, false>;
 template <arith_kind kind> using gimple_fms = gimple_fused_mla<kind, true>;
+
+// vqneg (x) == vqsub (0, x)
+struct gimple_saturating_neg : public gimple_function_base
+{
+  gimple *fold (gimple_folder &f) const override
+  {
+    auto ret_type = TREE_TYPE (f.lhs ());
+    auto arg = gimple_call_arg (f.call, 0);
+    auto zero = build_zero_cst (ret_type);
+    auto call = build_ifn_call (f, IFN_SAT_SUB, ret_type, {zero, arg});
+    return gimple_build_assign (f.lhs (), call);
+  }
+};
+
+struct gimple_saturating_abs : public gimple_function_base
+{
+  rtx expand (function_expander &e) const override
+  {
+    auto &arg = e.args[0];
+    auto mode = e.result_mode ();
+    auto singleton_p = (mode == V1DImode);
+
+    if (singleton_p)
+      {
+	arg = force_lowpart_subreg (DImode, arg, V1DImode);
+	mode = DImode;
+      }
+
+    auto ret = gen_reg_rtx (mode);
+    arg = force_reg (mode, arg);
+    emit_insn (gen_rtx_SET (ret, gen_rtx_SS_ABS (mode, arg)));
+
+    if (singleton_p)
+      ret = force_lowpart_subreg (V1DImode, ret, DImode);
+
+    return ret;
+  }
+
+  gimple *fold (gimple_folder &) const override { return nullptr; }
+};
+
+
 
 template <bool min_p>
 struct gimple_minmax : public gimple_function_base
@@ -3045,7 +3087,13 @@ NEON_FUNCTION (vfmsh_lane, vfmsh_laneq,
 
 // Saturating arithmetic
 NEON_FUNCTION (vqaddb, vqaddh, vqadds, vqaddd, vqadd, vqaddq, gimple_ifn, (IFN_SAT_ADD))
+NEON_FUNCTION (vuqaddb, vuqaddh, vuqadds, vuqaddd, vuqadd, vuqaddq,
+		gimple_unspec_based_function, (code_for_aarch64_qadd, UNSPEC_SUQADD, UNSPEC_USQADD))
+NEON_FUNCTION (vsqaddb, vsqaddh, vsqadds, vsqaddd, vsqadd, vsqaddq,
+		gimple_unspec_based_function, (code_for_aarch64_qadd, UNSPEC_SUQADD, UNSPEC_USQADD))
 NEON_FUNCTION (vqsubb, vqsubh, vqsubs, vqsubd, vqsub, vqsubq, gimple_ifn, (IFN_SAT_SUB))
+NEON_FUNCTION (vqabs, vqabsq, vqabsb, vqabsh, vqabss, vqabsd, gimple_saturating_abs,)
+NEON_FUNCTION (vqneg, vqnegq, vqnegb, vqnegh, vqnegs, vqnegd, gimple_saturating_neg,)
 
 // Max/min
 NEON_FUNCTION (vmax,   vmaxq,   gimple_minmax<false>,)

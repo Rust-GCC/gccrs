@@ -39,12 +39,25 @@ RISCV_PROFILE("rvi20u32",      "rv32i")
 RISCV_PROFILE("rva20u64",     "rv64imafdc_zicsr_zicntr_ziccif_ziccrse_ziccamoa"
 			     "_zicclsm_za128rs")
 
+/* RVA20S64 adds Zifencei and supervisor extensions to RVA20U64.
+   The ISA string does not encode the required Sv39 translation mode.  */
+RISCV_PROFILE ("rva20s64",    "rv64imafdc_zicsr_zicntr_ziccif_ziccrse_ziccamoa"
+			     "_zicclsm_za128rs_zifencei_ss1p11_ssccptr"
+			     "_sstvala_sstvecd_svade_svbare")
+
 /* RVA22U contains the 'i,m,a,f,d,c,zicsr,zihintpause,zba,zbb,zbs,zicntr,
    zihpm,ziccif,ziccrse,ziccamoa, zicclsm,zic64b,za64rs,zicbom,zicbop,zicboz,
    zfhmin,zkt' as mandatory extensions.  */
 RISCV_PROFILE("rva22u64",     "rv64imafdc_zicsr_zicntr_zihpm_ziccif_ziccrse_ziccamoa"
 			     "_zicclsm_zic64b_za64rs_zihintpause_zba_zbb_zbs_zicbom_zicbop"
 			     "_zicboz_zfhmin_zkt")
+
+/* RVA22S64 adds Zifencei and supervisor extensions to RVA22U64.  */
+RISCV_PROFILE ("rva22s64",    "rv64imafdcb_zicsr_zicntr_zihpm_ziccif_ziccrse"
+			     "_ziccamoa_zicclsm_zic64b_za64rs_zihintpause"
+			     "_zba_zbb_zbs_zicbom_zicbop_zicboz_zfhmin_zkt"
+			     "_zifencei_ss1p12_ssccptr_sscounterenw_sstvala"
+			     "_sstvecd_svade_svbare_svinval_svpbmt")
 
 /* RVA23 contains all mandatory base ISA for RVA22U64 and the new extension
    'v,zihintntl,zvfhmin,zvbb,zvkt,zicond,zimop,zcmop,zfa,zawrs' as mandatory
@@ -61,7 +74,8 @@ RISCV_PROFILE("rva23s64",     "rv64imafdcbv_zicsr_zicntr_zihpm_ziccif_ziccrse"
 				 "_zicbom_zicbop_zicboz_zfhmin_zkt_zvfhmin_zvbb_zvkt_zihintntl"
 				 "_zicond_zimop_zcmop_zcb_zfa_zawrs_svbare_svade_ssccptr"
 				 "_sstvecd_sstvala_sscounterenw_svpbmt_svinval_svnapot_sstc"
-				 "_sscofpmf_ssnpm_ssu64xl_sha_supm_zifencei")
+				 "_ss1p13_sscofpmf_ssnpm_ssu64xl_sha_supm"
+				 "_zifencei")
 
 /* RVB23 contains all mandatory RVA22U64 extensions except Zfhmin and has
    'zihintntl,zicond,zimop,zcmop,zfa,zawrs' as mandatory extensions.  */
@@ -77,6 +91,6 @@ RISCV_PROFILE("rvb23s64",     "rv64imafdcb_zicsr_zicntr_zihpm_ziccif_ziccrse"
 				 "_zicbom_zicbop_zicboz_zkt"
 				 "_zihintntl_zicond_zimop_zcmop_zcb_zfa_zawrs_svbare_svade"
 				 "_ssccptr_sstvecd_sstvala_sscounterenw_svpbmt_svinval_svnapot"
-				 "_sstc_sscofpmf_ssu64xl_zifencei")
+				 "_ss1p13_sstc_sscofpmf_ssu64xl_zifencei")
 
 #undef RISCV_PROFILE

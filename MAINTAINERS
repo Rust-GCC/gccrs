@@ -294,6 +294,7 @@ aarch64 port            Andrea Pinski           <andrew.pinski@oss.qualcomm.com>
 arm port (MVE)          Christophe Lyon         <christophe.lyon@arm.com>
 C front end             Marek Polacek           <polacek@redhat.com>
 c++                     Patrick Palka           <ppalka@gcc.gnu.org>
+c++ runtime libs        Tomasz Kamiński         <tkaminsk@redhat.com>
 callgraph               Martin Jambor           <mjambor@suse.cz>
 CTF, BTF                Indu Bhagat             <indu.bhagat@oracle.com>
 CTF, BTF                David Faust             <david.faust@oss.qualcomm.com>
@@ -382,7 +383,7 @@ Andrew Benson                   abensonca       <abensonca@gmail.com>
 Peter Bergner                   bergner         <bergner@tenstorrent.com>
 Daniel Berlin                   dberlin         <dberlin@dberlin.org>
 Pat Bernardi                    pbernardi       <bernardi@adacore.com>
-Jan Beulich                     jbeulich        <jbeulich@suse.com>
+Jan Beulich                     jbeulich        <jbeulich@gcc.gnu.org>
 Indu Bhagat                     ibhagat         <indu.bhagat@oracle.com>
 Richard Biener                  rguenth         <rguenther@suse.de>
 David Billinghurst              billingd        <David.Billinghurst@riotinto.com>

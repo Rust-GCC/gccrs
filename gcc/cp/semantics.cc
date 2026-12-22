@@ -5346,6 +5346,67 @@ finish_underlying_type (tree type)
   return underlying_type;
 }
 
+/* Return the signed (if !UNSIGNEDP) or unsigned (if UNSIGNEDP)
+   integer type with smallest rank for which sizeof (RET) == sizeof (TYPE).  */
+
+static tree
+lowest_rank_type_for_size (bool unsignedp, tree type)
+{
+  tree unit = TYPE_SIZE_UNIT (type);
+  tree types[] = {
+    signed_char_type_node,
+    short_integer_type_node,
+    integer_type_node,
+    long_integer_type_node,
+    long_long_integer_type_node
+  };
+  tree ret = NULL_TREE;
+  for (unsigned i = 0; i < ARRAY_SIZE (types); ++i)
+    if (tree_int_cst_equal (TYPE_SIZE_UNIT (types[i]), unit))
+      {
+	ret = c_common_signed_or_unsigned_type (unsignedp, types[i]);
+	break;
+      }
+  if (!ret)
+    ret = c_common_type_for_size (TYPE_PRECISION (type), unsignedp);
+  return ret;
+}
+
+/* Implement the __make_signed and __make_unsigned keywords.  */
+
+tree
+finish_make_signed (tree type, bool unsignedp, tsubst_flags_t complain)
+{
+  if (!INTEGRAL_TYPE_P (type) || TREE_CODE (type) == BOOLEAN_TYPE)
+    {
+      if (complain & tf_error)
+	error ("%<make_%ssigned%> on non-integral or %<bool%> type %qT",
+	       unsignedp ? "un" : "", type);
+      return error_mark_node;
+    }
+  tree ret = type;
+  if (TREE_CODE (type) == ENUMERAL_TYPE && BITINT_TYPE_P (type))
+    ret = c_common_signed_or_unsigned_type (unsignedp,
+					    ENUM_UNDERLYING_TYPE (type));
+  else if (TREE_CODE (type) == ENUMERAL_TYPE
+	   || TYPE_MAIN_VARIANT (type) == wchar_type_node
+	   || TYPE_MAIN_VARIANT (type) == char8_type_node
+	   || TYPE_MAIN_VARIANT (type) == char16_type_node
+	   || TYPE_MAIN_VARIANT (type) == char32_type_node)
+    ret = lowest_rank_type_for_size (unsignedp, type);
+  else if (TYPE_MAIN_VARIANT (type) == char_type_node)
+    ret = unsignedp ? unsigned_char_type_node : signed_char_type_node;
+  else if (unsignedp ^ (!!TYPE_UNSIGNED (type)))
+    ret = c_common_signed_or_unsigned_type (unsignedp, type);
+  if (ret != type)
+    {
+      auto quals = cp_type_quals (type);
+      quals &= (TYPE_QUAL_CONST | TYPE_QUAL_VOLATILE);
+      ret = cp_build_qualified_type (ret, quals);
+    }
+  return ret;
+}
+
 /* Implement the __type_pack_element keyword: Return the type
    at index IDX within TYPES.  */
 
@@ -9520,7 +9581,7 @@ finish_omp_clauses (tree clauses, enum c_omp_region_type ort)
 	  if (OMP_CLAUSE_ITERATORS (c)
 	      && cp_omp_finish_iterators (OMP_CLAUSE_ITERATORS (c)))
 	    {
-	      t = error_mark_node;
+	      remove = true;
 	      break;
 	    }
 	  /* FALLTHRU */
@@ -11871,7 +11932,8 @@ handle_omp_for_class_iterator (int i, location_t locus, enum tree_code code,
   diff = cp_fully_fold (diff);
   if (error_operand_p (diff))
     return true;
-  if (TREE_CODE (TREE_TYPE (diff)) != INTEGER_TYPE)
+  if (TREE_CODE (TREE_TYPE (diff)) != INTEGER_TYPE
+      && TREE_CODE (TREE_TYPE (diff)) != BITINT_TYPE)
     {
       error_at (elocus, "difference between %qE and %qD does not have integer type",
 		TREE_OPERAND (cond, 1), iter);
@@ -11914,7 +11976,9 @@ handle_omp_for_class_iterator (int i, location_t locus, enum tree_code code,
 	  if (TREE_OPERAND (rhs, 0) == iter)
 	    {
 	      if (TREE_CODE (TREE_TYPE (TREE_OPERAND (rhs, 1)))
-		  != INTEGER_TYPE)
+		  != INTEGER_TYPE
+		  && (TREE_CODE (TREE_TYPE (TREE_OPERAND (rhs, 1)))
+		      != BITINT_TYPE))
 		incr = error_mark_node;
 	      else
 		{
@@ -11942,7 +12006,10 @@ handle_omp_for_class_iterator (int i, location_t locus, enum tree_code code,
 	    }
 	  else if (TREE_OPERAND (rhs, 1) == iter)
 	    {
-	      if (TREE_CODE (TREE_TYPE (TREE_OPERAND (rhs, 0))) != INTEGER_TYPE
+	      if ((TREE_CODE (TREE_TYPE (TREE_OPERAND (rhs, 0)))
+		   != INTEGER_TYPE
+		   && (TREE_CODE (TREE_TYPE (TREE_OPERAND (rhs, 0)))
+		       != BITINT_TYPE))
 		  || TREE_CODE (rhs) != PLUS_EXPR)
 		incr = error_mark_node;
 	      else
@@ -15292,6 +15359,12 @@ finish_trait_type (cp_trait_kind kind, tree type1, tree type2,
 
     case CPTK_UNDERLYING_TYPE:
       return finish_underlying_type (type1);
+
+    case CPTK_MAKE_SIGNED:
+      return finish_make_signed (type1, false, complain);
+
+    case CPTK_MAKE_UNSIGNED:
+      return finish_make_signed (type1, true, complain);
 
 #define DEFTRAIT_EXPR(CODE, NAME, ARITY) \
     case CPTK_##CODE:

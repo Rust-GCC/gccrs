@@ -8078,6 +8078,8 @@ native_encode_initializer (tree init, unsigned char *ptr, int len,
       return r;
     case CONSTRUCTOR:
       tree type = TREE_TYPE (init);
+      if (AGGREGATE_TYPE_P (type) && TYPE_REVERSE_STORAGE_ORDER (type))
+	return 0;
       HOST_WIDE_INT total_bytes = int_size_in_bytes (type);
       if (total_bytes < 0)
 	return 0;
@@ -14327,6 +14329,28 @@ multiple_of_p (tree type, const_tree top, const_tree bottom, bool nowrap)
     }
 }
 
+/* Helper function to determine if VAL, of a integral type, can
+   be represented by floating point type RTYPE, i.e. if (RTYPE)VAL
+   can be guaranteed not to return +Inf or -Inf.  */
+
+static bool
+int_expr_fits_real_p (const_tree val, const_tree rtype)
+{
+  machine_mode rmode = element_mode (rtype);
+  const struct real_format *fmt = REAL_MODE_FORMAT (rmode);
+  tree itype = TREE_TYPE (val);
+  int prec = element_precision (itype);
+  if (!TYPE_UNSIGNED (itype))
+    prec--;
+  if (fmt->b == 2 && prec < fmt->emax)
+    return true;
+  /* log2(10) is 3.3219, but err on the side of caution.  */
+  if (fmt->b == 10 && prec < 3*fmt->emax)
+    return true;
+
+  return false;
+}
+
 /* Return true if expression X cannot be (or contain) a NaN or infinity.
    This function returns true for integer expressions, and returns
    false if uncertain.  */
@@ -14345,7 +14369,7 @@ tree_expr_finite_p (const_tree x)
       return tree_expr_finite_p (TREE_REALPART (x))
 	     && tree_expr_finite_p (TREE_IMAGPART (x));
     case FLOAT_EXPR:
-      return true;
+      return int_expr_fits_real_p (TREE_OPERAND (x,0), TREE_TYPE (x));
     case ABS_EXPR:
     case CONVERT_EXPR:
     case NON_LVALUE_EXPR:
@@ -14419,7 +14443,7 @@ tree_expr_maybe_infinite_p (const_tree x)
     case REAL_CST:
       return real_isinf (TREE_REAL_CST_PTR (x));
     case FLOAT_EXPR:
-      return false;
+      return !int_expr_fits_real_p (TREE_OPERAND (x,0), TREE_TYPE (x));
     case ABS_EXPR:
     case NEGATE_EXPR:
       return tree_expr_maybe_infinite_p (TREE_OPERAND (x, 0));
