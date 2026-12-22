@@ -25,6 +25,7 @@
 #include "rust-compile-type.h"
 #include "rust-constexpr.h"
 #include "rust-diagnostics.h"
+#include "rust-finalized-name-resolution-context.h"
 #include "rust-hir-pattern-abstract.h"
 #include "rust-hir-pattern.h"
 #include "rust-hir-trait-reference.h"
@@ -1093,6 +1094,52 @@ CompilePatternBindings::visit (HIR::ReferencePattern &pattern)
 
   CompilePatternBindings::Compile (pattern.get_referenced_pattern (), derefed,
 				   ctx);
+}
+
+void
+CompilePatternBindings::visit (HIR::AltPattern &pattern)
+{
+  // Name resolution maps the bindings of later alternatives to the ones of
+  // the first, so bind those to the value from whichever alternative
+  // matched: alt0 ? b0 : alt1 ? b1 : ... : bN.
+  auto &nr_ctx = Resolver2_0::FinalizedNameResolutionContext::get ();
+  std::map<HirId, tree> merged;
+
+  auto &alts = pattern.get_alts ();
+  for (auto it = alts.rbegin (); it != alts.rend (); ++it)
+    {
+      ctx->push_pattern_binding_log ();
+      CompilePatternBindings::Compile (**it, match_scrutinee_expr, ctx);
+      auto bound = ctx->pop_pattern_binding_log ();
+
+      tree check = NULL_TREE;
+      if (it != alts.rbegin ())
+	check
+	  = CompilePatternCheckExpr::Compile (**it, match_scrutinee_expr, ctx);
+
+      for (HirId id : bound)
+	{
+	  tree value = error_mark_node;
+	  bool ok = ctx->lookup_pattern_binding (id, &value);
+	  rust_assert (ok);
+
+	  auto node = ctx->get_mappings ().lookup_hir_to_node (id);
+	  if (node)
+	    if (auto def
+		= nr_ctx.lookup (*node, Resolver2_0::Namespace::Values))
+	      if (auto def_id = ctx->get_mappings ().lookup_node_to_hir (*def))
+		id = *def_id;
+
+	  auto later = merged.find (id);
+	  if (check != NULL_TREE && later != merged.end ())
+	    value = build3_loc (pattern.get_locus (), COND_EXPR,
+				TREE_TYPE (value), check, value, later->second);
+	  merged[id] = value;
+	}
+    }
+
+  for (auto &binding : merged)
+    ctx->insert_pattern_binding (binding.first, binding.second);
 }
 
 void

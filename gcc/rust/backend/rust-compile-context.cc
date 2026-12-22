@@ -163,6 +163,30 @@ Context::type_hasher (tree type, hash_set<tree> &active_types)
 }
 
 void
+Context::insert_pattern_binding (HirId id, tree binding)
+{
+  implicit_pattern_bindings[id] = binding;
+  if (!pattern_binding_logs.empty ())
+    pattern_binding_logs.back ().push_back (id);
+}
+
+void
+Context::push_pattern_binding_log ()
+{
+  pattern_binding_logs.emplace_back ();
+}
+
+std::vector<HirId>
+Context::pop_pattern_binding_log ()
+{
+  rust_assert (!pattern_binding_logs.empty ());
+
+  auto log = std::move (pattern_binding_logs.back ());
+  pattern_binding_logs.pop_back ();
+  return log;
+}
+
+void
 Context::push_closure_context (HirId id)
 {
   auto it = closure_bindings.find (id);
