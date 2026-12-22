@@ -327,10 +327,12 @@ public:
     return it->second;
   }
 
-  void insert_pattern_binding (HirId id, tree binding)
-  {
-    implicit_pattern_bindings[id] = binding;
-  }
+  void insert_pattern_binding (HirId id, tree binding);
+
+  // Start recording the pattern bindings that get inserted. Logs nest, a
+  // binding is recorded in the innermost one.
+  void push_pattern_binding_log ();
+  std::vector<HirId> pop_pattern_binding_log ();
 
   bool lookup_pattern_binding (HirId id, tree *binding)
   {
@@ -571,6 +573,7 @@ private:
   std::map<DefId, std::vector<std::pair<const TyTy::ClosureType *, tree>>>
     mono_closure_fns;
   std::map<HirId, tree> implicit_pattern_bindings;
+  std::vector<std::vector<HirId>> pattern_binding_logs;
   std::map<hashval_t, tree> main_variants;
 
   std::vector<CustomDeriveInfo> custom_derive_macros;
