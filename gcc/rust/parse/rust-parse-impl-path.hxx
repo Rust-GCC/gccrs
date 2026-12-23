@@ -54,7 +54,8 @@ Parser<ManagedTokenSource>::parse_simple_path ()
   auto segment = parse_simple_path_segment ();
 
   if (!segment)
-    return gcc::unexpected<Parse::Error::Node> (Parse::Error::Node::CHILD_ERROR);
+    return gcc::unexpected<Parse::Error::Node> (
+      Parse::Error::Node::CHILD_ERROR);
 
   // get location if not gotten already
   if (locus == UNKNOWN_LOCATION)
