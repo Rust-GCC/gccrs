@@ -937,6 +937,16 @@ MatrixRow::to_string () const
   return s;
 }
 
+// Match ergonomics (RFC 2005): This behavior of allowing non-reference pattern
+// match through references by stripping them is @rust/compiler/rust_hir_typecheck/src/pat.rs
+static TyTy::BaseType *
+strip_references (TyTy::BaseType *ty)
+{
+  while (ty->get_kind () == TyTy::TypeKind::REF)
+    ty = static_cast<TyTy::ReferenceType *> (ty)->get_base ();
+  return ty;
+}
+
 std::vector<PlaceInfo>
 PlaceInfo::specialize (const Constructor &c) const
 {
@@ -1666,6 +1676,8 @@ check_match_usefulness (Resolver::TypeCheckContext *ctx,
 {
   if (!expr.has_match_arms ())
     return;
+
+  scrutinee_ty = strip_references (scrutinee_ty);
 
   // Lower the arms to a more convenient representation.
   std::vector<MatrixRow> rows;

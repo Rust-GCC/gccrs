@@ -33,9 +33,22 @@
 #include "rust-system.h"
 #include "rust-tyty.h"
 #include "tree.h"
+#include "fold-const.h"
 
 namespace Rust {
 namespace Compile {
+
+// Match ergonomics (RFC 2005): the type checker may have stripped references
+// from the value a pattern is matched against; add the matching derefs.
+static tree
+peel_pattern_scrutinee (Context *ctx, HIR::Pattern &pattern, tree expr)
+{
+  size_t count = ctx->get_tyctx ()->lookup_pattern_peels (
+    pattern.get_mappings ().get_hirid ());
+  for (size_t i = 0; i < count && expr != error_mark_node; i++)
+    expr = build_fold_indirect_ref_loc (pattern.get_locus (), expr);
+  return expr;
+}
 
 void
 CompilePatternCheckExpr::visit (HIR::PathInExpression &pattern)
@@ -361,6 +374,9 @@ CompilePatternCheckExpr::visit (HIR::StructPattern &pattern)
 void
 CompilePatternCheckExpr::visit (HIR::TupleStructPattern &pattern)
 {
+  match_scrutinee_expr
+    = peel_pattern_scrutinee (ctx, pattern, match_scrutinee_expr);
+
   // lookup the type
   TyTy::BaseType *lookup = nullptr;
   bool ok = ctx->get_tyctx ()->lookup_type (
@@ -815,6 +831,9 @@ CompilePatternCheckExpr::visit (HIR::SlicePattern &pattern)
 void
 CompilePatternBindings::visit (HIR::TupleStructPattern &pattern)
 {
+  match_scrutinee_expr
+    = peel_pattern_scrutinee (ctx, pattern, match_scrutinee_expr);
+
   // lookup the type
   TyTy::BaseType *lookup = nullptr;
   bool ok = ctx->get_tyctx ()->lookup_type (
@@ -1104,7 +1123,10 @@ CompilePatternBindings::visit (HIR::IdentifierPattern &pattern)
 				       match_scrutinee_expr, ctx);
     }
 
-  if (!pattern.get_is_ref ())
+  bool by_ref = pattern.get_is_ref ()
+		|| ctx->get_tyctx ()->is_default_ref_binding (
+		  pattern.get_mappings ().get_hirid ());
+  if (!by_ref)
     {
       ctx->insert_pattern_binding (pattern.get_mappings ().get_hirid (),
 				   match_scrutinee_expr);

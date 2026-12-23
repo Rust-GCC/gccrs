@@ -29,21 +29,84 @@
 namespace Rust {
 namespace Resolver {
 
-TypeCheckPattern::TypeCheckPattern (TyTy::BaseType *parent)
-  : TypeCheckBase (), parent (parent), infered (new TyTy::ErrorType (0))
+TypeCheckPattern::TypeCheckPattern (TyTy::BaseType *parent,
+				    PatternBindingMode binding_mode)
+  : TypeCheckBase (), parent (parent), infered (new TyTy::ErrorType (0)),
+    binding_mode (binding_mode)
 {}
 
 TyTy::BaseType *
 TypeCheckPattern::Resolve (HIR::Pattern &pattern, TyTy::BaseType *parent)
 {
-  TypeCheckPattern resolver (parent);
+  return resolve_impl (pattern, parent, PatternBindingMode::by_value ());
+}
+
+// The result of stripping references from the type a pattern is matched
+// against.
+struct PeeledType
+{
+  TyTy::BaseType *type;
+  size_t count;
+  PatternBindingMode binding_mode;
+};
+
+// Match ergonomics (RFC 2005): when a non-reference type is matched against a
+// reference. Strip the references (could be one or many), set the binding
+// mode to default by-ref.Once the mode is shared-ref it stays shared-ref,
+//  since  `& &mut T` cannot be used to mutate T.
+static PeeledType
+peel_references (TyTy::BaseType *type, PatternBindingMode binding_mode)
+{
+  PeeledType peeled{type, 0, binding_mode};
+
+  TyTy::BaseType *ty = type->destructure ();
+  while (ty->get_kind () == TyTy::TypeKind::REF)
+    {
+      auto *ref = static_cast<TyTy::ReferenceType *> (ty);
+
+      Mutability mut = ref->mutability ();
+      if (peeled.binding_mode.by_ref
+	  && peeled.binding_mode.mut == Mutability::Imm)
+	mut = Mutability::Imm;
+      peeled.binding_mode = PatternBindingMode::ref (mut);
+
+      peeled.type = ref->get_base ();
+      ty = peeled.type->destructure ();
+      peeled.count++;
+    }
+
+  return peeled;
+}
+
+// Helper to check if peeling off ('&'+) is needed for the type.
+static bool
+pattern_peels_references (HIR::Pattern &pattern)
+{
+  return pattern.get_pattern_type () == HIR::Pattern::PatternType::TUPLE_STRUCT;
+}
+
+TyTy::BaseType *
+TypeCheckPattern::resolve_impl (HIR::Pattern &pattern, TyTy::BaseType *parent,
+				PatternBindingMode binding_mode)
+{
+  PeeledType peeled{parent, 0, binding_mode};
+  if (pattern_peels_references (pattern))
+    peeled = peel_references (parent, binding_mode);
+
+  TypeCheckPattern resolver (peeled.type, peeled.binding_mode);
   pattern.accept_vis (resolver);
 
   if (resolver.infered == nullptr)
     return new TyTy::ErrorType (pattern.get_mappings ().get_hirid ());
 
   resolver.context->insert_type (pattern.get_mappings (), resolver.infered);
-  return resolver.infered;
+  if (peeled.count == 0
+      || resolver.infered->get_kind () == TyTy::TypeKind::ERROR)
+    return resolver.infered;
+
+  resolver.context->insert_pattern_peels (pattern.get_mappings ().get_hirid (),
+					  peeled.count);
+  return parent;
 }
 
 void
@@ -308,7 +371,7 @@ TypeCheckPattern::visit (HIR::TupleStructPattern &pattern)
 
 	    // setup the type on this pattern type
 	    context->insert_type (pattern->get_mappings (), fty);
-	    TypeCheckPattern::Resolve (*pattern, fty);
+	    resolve_impl (*pattern, fty, binding_mode);
 	  }
 
 	i = variant->num_fields () - upper_patterns.size ();
@@ -322,7 +385,7 @@ TypeCheckPattern::visit (HIR::TupleStructPattern &pattern)
 
 	    // setup the type on this pattern type
 	    context->insert_type (pattern->get_mappings (), fty);
-	    TypeCheckPattern::Resolve (*pattern, fty);
+	    resolve_impl (*pattern, fty, binding_mode);
 	  }
       }
       break;
@@ -382,7 +445,7 @@ TypeCheckPattern::visit (HIR::TupleStructPattern &pattern)
 
 	    // setup the type on this pattern type
 	    context->insert_type (pattern->get_mappings (), fty);
-	    TypeCheckPattern::Resolve (*pattern, fty);
+	    resolve_impl (*pattern, fty, binding_mode);
 	  }
       }
       break;
@@ -507,7 +570,7 @@ TypeCheckPattern::visit (HIR::StructPattern &pattern)
 	    TyTy::StructFieldType *field
 	      = variant->get_field_at_index (tuple_pat.get_index ());
 	    TyTy::BaseType *fty = field->get_field_type ();
-	    TypeCheckPattern::Resolve (tuple_pat.get_tuple_pattern (), fty);
+	    resolve_impl (tuple_pat.get_tuple_pattern (), fty, binding_mode);
 	  }
 	  break;
 
@@ -527,7 +590,7 @@ TypeCheckPattern::visit (HIR::StructPattern &pattern)
 	    named_fields.push_back (ident.get_identifier ().as_string ());
 
 	    TyTy::BaseType *fty = field->get_field_type ();
-	    TypeCheckPattern::Resolve (ident.get_pattern (), fty);
+	    resolve_impl (ident.get_pattern (), fty, binding_mode);
 	  }
 	  break;
 
@@ -669,7 +732,7 @@ TypeCheckPattern::visit (HIR::TuplePattern &pattern)
 	    auto &p = patterns[i];
 	    TyTy::BaseType *par_type = par.get_field (i);
 
-	    TyTy::BaseType *elem = TypeCheckPattern::Resolve (*p, par_type);
+	    TyTy::BaseType *elem = resolve_impl (*p, par_type, binding_mode);
 	    if (elem->get_kind () == TyTy::TypeKind::ERROR)
 	      saw_error = true;
 	    pattern_elems.emplace_back (elem->get_ref ());
@@ -713,7 +776,7 @@ TypeCheckPattern::visit (HIR::TuplePattern &pattern)
 	    auto &p = lower[i];
 	    TyTy::BaseType *par_type = par.get_field (i);
 
-	    TyTy::BaseType *elem = TypeCheckPattern::Resolve (*p, par_type);
+	    TyTy::BaseType *elem = resolve_impl (*p, par_type, binding_mode);
 	    if (elem->get_kind () == TyTy::TypeKind::ERROR)
 	      saw_error = true;
 	    pattern_elems.emplace_back (elem->get_ref ());
@@ -740,7 +803,7 @@ TypeCheckPattern::visit (HIR::TuplePattern &pattern)
 	    auto &p = upper[i];
 	    TyTy::BaseType *par_type = par.get_field (rest_end + i);
 
-	    TyTy::BaseType *elem = TypeCheckPattern::Resolve (*p, par_type);
+	    TyTy::BaseType *elem = resolve_impl (*p, par_type, binding_mode);
 	    if (elem->get_kind () == TyTy::TypeKind::ERROR)
 	      saw_error = true;
 	    pattern_elems.emplace_back (elem->get_ref ());
@@ -800,7 +863,19 @@ TypeCheckPattern::visit (HIR::IdentifierPattern &pattern)
 {
   if (pattern.has_subpattern ())
     {
-      TypeCheckPattern::Resolve (pattern.get_subpattern (), parent);
+      resolve_impl (pattern.get_subpattern (), parent, binding_mode);
+    }
+
+  // A plain binding under a by-ref default binding mode binds a reference.
+  // `mut x` resets the mode to by-value (edition 2021 behaviour).
+  if (!pattern.get_is_ref () && binding_mode.by_ref && !pattern.is_mut ())
+    {
+      context->insert_default_ref_binding (
+	pattern.get_mappings ().get_hirid ());
+      infered = new TyTy::ReferenceType (pattern.get_mappings ().get_hirid (),
+					 TyTy::TyVar (parent->get_ref ()),
+					 binding_mode.mut);
+      return;
     }
 
   if (!pattern.get_is_ref ())
@@ -834,8 +909,8 @@ TypeCheckPattern::visit (HIR::ReferencePattern &pattern)
 
   auto &ref_ty_ty = static_cast<TyTy::ReferenceType &> (*parent);
   TyTy::BaseType *infered_base
-    = TypeCheckPattern::Resolve (pattern.get_referenced_pattern (),
-				 ref_ty_ty.get_base ());
+    = resolve_impl (pattern.get_referenced_pattern (), ref_ty_ty.get_base (),
+		    PatternBindingMode::by_value ());
   if (infered_base->get_kind () == TyTy::TypeKind::ERROR)
     {
       infered = new TyTy::ErrorType (pattern.get_mappings ().get_hirid ());
@@ -975,7 +1050,7 @@ TypeCheckPattern::visit (HIR::SlicePattern &pattern)
 	  = static_cast<HIR::SlicePatternItemsNoRest &> (pattern.get_items ());
 	for (const auto &pattern_member : ref.get_patterns ())
 	  {
-	    TypeCheckPattern::Resolve (*pattern_member, parent_element_ty);
+	    resolve_impl (*pattern_member, parent_element_ty, binding_mode);
 	  }
 	break;
       }
@@ -989,11 +1064,11 @@ TypeCheckPattern::visit (HIR::SlicePattern &pattern)
 
 	for (const auto &pattern_member : ref.get_lower_patterns ())
 	  {
-	    TypeCheckPattern::Resolve (*pattern_member, parent_element_ty);
+	    resolve_impl (*pattern_member, parent_element_ty, binding_mode);
 	  }
 	for (const auto &pattern_member : ref.get_upper_patterns ())
 	  {
-	    TypeCheckPattern::Resolve (*pattern_member, parent_element_ty);
+	    resolve_impl (*pattern_member, parent_element_ty, binding_mode);
 	  }
 	break;
       }
@@ -1063,7 +1138,8 @@ TypeCheckPattern::visit (HIR::AltPattern &pattern)
   std::vector<TyTy::BaseType *> types;
   for (auto &alt_pattern : alts)
     {
-      types.push_back (TypeCheckPattern::Resolve (*alt_pattern, parent));
+      // the alternatives are at the same level as the alt pattern
+      types.push_back (resolve_impl (*alt_pattern, parent, binding_mode));
     }
 
   TyTy::BaseType *alt_pattern_type
