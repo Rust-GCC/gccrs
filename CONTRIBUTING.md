@@ -66,7 +66,7 @@ is doing, with `clang-format-16` being available locally, and avoiding the Docke
 ```shell
 $ wget 'https://github.com/DoozyX/clang-format-lint-action/raw/v0.11/run-clang-format.py'
 $ cp contrib/clang-format .clang-format
-$ python3 run-clang-format.py --clang-format-executable clang-format-16 --recursive --extensions h,cc gcc/rust/
+$ python3 run-clang-format.py --clang-format-executable clang-format-16 --recursive --extensions h,hxx,cc gcc/rust/
 ```
 
 * on a given patch using python scripts
