@@ -22,5 +22,5 @@ jobs:
       uses: DoozyX/clang-format-lint-action@v0.18.2
       with:
         source: 'gcc/rust/ libgrust/'
-        extensions: 'h,cc'
+        extensions: 'h,hxx,cc'
         clangFormatVersion: 16
