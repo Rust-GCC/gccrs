@@ -308,6 +308,13 @@ public:
   void insert_unconstrained_check_marker (HirId id, bool status);
   bool have_checked_for_unconstrained (HirId id, bool *result);
 
+  // match ergonomics: number of references stripped from the value that was
+  // compared against. Check for bind by reference.
+  void insert_pattern_peels (HirId id, size_t count);
+  size_t lookup_pattern_peels (HirId id) const;
+  void insert_default_ref_binding (HirId id);
+  bool is_default_ref_binding (HirId id) const;
+
   void insert_resolved_predicate (HirId id,
 				  const TyTy::TypeBoundPredicate &predicate);
   bool lookup_predicate (HirId id, TyTy::TypeBoundPredicate *result);
@@ -385,6 +392,10 @@ private:
 
   // unconstrained type-params check
   std::map<HirId, bool> unconstrained;
+
+  // match ergonomics
+  std::map<HirId, size_t> pattern_peels;
+  std::set<HirId> default_ref_bindings;
 
   // predicates
   std::map<HirId, TyTy::TypeBoundPredicate> predicates;

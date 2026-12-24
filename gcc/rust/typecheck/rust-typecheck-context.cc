@@ -605,6 +605,31 @@ TypeCheckContext::have_checked_for_unconstrained (HirId id, bool *result)
 }
 
 void
+TypeCheckContext::insert_pattern_peels (HirId id, size_t count)
+{
+  pattern_peels[id] = count;
+}
+
+size_t
+TypeCheckContext::lookup_pattern_peels (HirId id) const
+{
+  auto it = pattern_peels.find (id);
+  return it == pattern_peels.end () ? 0 : it->second;
+}
+
+void
+TypeCheckContext::insert_default_ref_binding (HirId id)
+{
+  default_ref_bindings.insert (id);
+}
+
+bool
+TypeCheckContext::is_default_ref_binding (HirId id) const
+{
+  return default_ref_bindings.find (id) != default_ref_bindings.end ();
+}
+
+void
 TypeCheckContext::insert_resolved_predicate (
   HirId id, const TyTy::TypeBoundPredicate &predicate)
 {

@@ -25,9 +25,30 @@
 namespace Rust {
 namespace Resolver {
 
+// Default binding mode for a pattern (RFC 2005, match ergonomics).  When a
+// non-reference pattern is matched against a reference, the reference is
+// peeled and the mode switches to by-ref, so bindings inside it become
+// references.
+struct PatternBindingMode
+{
+  bool by_ref;
+  Mutability mut;
+
+  static PatternBindingMode by_value ()
+  {
+    return PatternBindingMode{false, Mutability::Imm};
+  }
+
+  static PatternBindingMode ref (Mutability mut)
+  {
+    return PatternBindingMode{true, mut};
+  }
+};
+
 class TypeCheckPattern : public TypeCheckBase, public HIR::HIRPatternVisitor
 {
 public:
+  // Check a top-level pattern (e.g. a match arm) against PARENT.
   static TyTy::BaseType *Resolve (HIR::Pattern &pattern,
 				  TyTy::BaseType *parent);
 
@@ -45,7 +66,11 @@ public:
   void visit (HIR::AltPattern &pattern) override;
 
 private:
-  TypeCheckPattern (TyTy::BaseType *parent);
+  TypeCheckPattern (TyTy::BaseType *parent, PatternBindingMode binding_mode);
+
+  static TyTy::BaseType *resolve_impl (HIR::Pattern &pattern,
+				       TyTy::BaseType *parent,
+				       PatternBindingMode binding_mode);
 
   TyTy::BaseType *
   typecheck_range_pattern_bound (Rust::HIR::RangePatternBound &bound,
@@ -58,6 +83,7 @@ private:
 
   TyTy::BaseType *parent;
   TyTy::BaseType *infered;
+  PatternBindingMode binding_mode;
 };
 
 class ClosureParamInfer : private TypeCheckBase, private HIR::HIRPatternVisitor
