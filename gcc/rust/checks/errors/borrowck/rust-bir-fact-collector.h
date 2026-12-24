@@ -381,13 +381,18 @@ protected: // Main collection entry points (for different categories).
     for (size_t i = 0; i < expr.get_arguments ().size (); ++i)
       {
 	auto arg = expr.get_arguments ().at (i);
+	issue_read_move (arg);
+
+	// the extra arguments of a variadic call have no parameter
+	if (i >= callable_ty->get_num_params ())
+	  continue;
+
 	auto arg_regions
 	  = bind_regions (Resolver::TypeCheckContext::get ()
 			    ->get_variance_analysis_ctx ()
 			    .query_type_regions (
 			      callable_ty->get_param_type_at (i)),
 			  call_regions);
-	issue_read_move (arg);
 	push_subset (place_db[arg].tyty, place_db[arg].regions, arg_regions);
       }
 

@@ -364,15 +364,22 @@ ExprStmtBuilder::visit (HIR::FieldAccessExpr &expr)
 void
 ExprStmtBuilder::visit (HIR::BlockExpr &block)
 {
+  // The result outlives the block, so its place can't be in the inner scope.
+  PlaceId result = INVALID_PLACE;
+  if (block.has_label ())
+    result = take_or_create_return_place (lookup_type (block));
+  else if (block.has_expr ())
+    result
+      = take_or_create_return_place (lookup_type (block.get_final_expr ()));
+
   push_new_scope ();
 
   if (block.has_label ())
     {
       NodeId label
 	= block.get_label ().get_lifetime ().get_mappings ().get_nodeid ();
-      PlaceId label_var = take_or_create_return_place (lookup_type (block));
       ctx.loop_and_label_stack.emplace_back (
-	false, label, label_var, new_bb (), INVALID_BB,
+	false, label, result, new_bb (), INVALID_BB,
 	ctx.place_db.get_current_scope_id ());
     }
 
@@ -397,6 +404,12 @@ ExprStmtBuilder::visit (HIR::BlockExpr &block)
 			   visit_expr (block.get_final_expr ()),
 			   block.get_start_locus ());
 	}
+      else if (!unreachable)
+	{
+	  push_assignment (block_ctx.label_var,
+			   ctx.place_db.get_constant (lookup_type (block)),
+			   block.get_start_locus ());
+	}
       if (!ctx.get_current_bb ().is_terminated ())
 	{
 	  push_goto (block_ctx.break_bb);
@@ -408,9 +421,7 @@ ExprStmtBuilder::visit (HIR::BlockExpr &block)
     }
   else if (block.has_expr () && !unreachable)
     {
-      return_place (visit_expr (block.get_final_expr (),
-				take_or_create_return_place (
-				  lookup_type (block.get_final_expr ()))),
+      return_place (visit_expr (block.get_final_expr (), result),
 		    block.get_start_locus ());
     }
 
@@ -418,6 +429,11 @@ ExprStmtBuilder::visit (HIR::BlockExpr &block)
     pop_scope ();
   else
     ctx.place_db.pop_scope ();
+
+  // Without this the block would return the last place used inside of it.
+  if (!block.has_label () && !block.has_expr () && !unreachable)
+    return_place (ctx.place_db.get_constant (lookup_type (block)),
+		  block.get_start_locus ());
 }
 
 void
@@ -524,7 +540,7 @@ ExprStmtBuilder::visit (HIR::ReturnExpr &ret)
 void
 ExprStmtBuilder::visit (HIR::UnsafeBlockExpr &expr)
 {
-  rust_sorry_at (expr.get_locus (), "unsafe blocks are not supported");
+  expr.get_block_expr ().accept_vis (*this);
 }
 
 void
