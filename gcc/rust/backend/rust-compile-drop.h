@@ -31,10 +31,20 @@ public:
 
   bool type_has_drop_impl (TyTy::BaseType *ty);
 
+  // Whether dropping a value of this type runs any code, either its own Drop
+  // impl or the drop of something it contains
+  bool type_needs_drop (TyTy::BaseType *ty);
+
   tree build_current_scope_drop_cleanup ();
 
+  // The body of the drop_in_place lang item: run the drop glue of *TO_DROP
+  tree compile_drop_in_place (Bvariable *to_drop, TyTy::BaseType *pointer_ty,
+			      location_t locus);
+
 private:
-  tree compile_drop_call (Bvariable *var, TyTy::BaseType *ty, location_t locus);
+  tree compile_drop_call (tree place, TyTy::BaseType *ty, location_t locus);
+
+  tree compile_drop_glue (tree place, TyTy::BaseType *ty, location_t locus);
 
   void
   emit_drop_candidate_calls (const std::vector<DropCandidate> &drop_candidates);
