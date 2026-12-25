@@ -1444,6 +1444,44 @@ is_default_fn (const MethodCandidate &candidate)
   return false;
 }
 
+static const TraitItemReference *
+common_trait_method (const std::set<MethodCandidate> &candidates,
+		     const HIR::PathIdentSegment &segment)
+{
+  const TraitItemReference *common = nullptr;
+  const std::string name = segment.to_string ();
+  for (const auto &method : candidates)
+    {
+      const auto &candidate = method.candidate;
+      if (!candidate.is_impl_candidate () || !method.adjustments.empty ()
+	  || is_default_fn (method))
+	return nullptr;
+
+      auto *impl = candidate.item.impl.parent;
+      if (!impl->has_trait_ref ())
+	return nullptr;
+
+      auto *trait = TraitResolver::Resolve (impl->get_trait_ref ());
+      if (trait->is_error ())
+	return nullptr;
+
+      const auto *item
+	= trait->lookup_trait_item (name,
+				    TraitItemReference::TraitItemType::FN);
+      if (item->is_error ())
+	return nullptr;
+
+      if (common != nullptr
+	  && common->get_mappings ().get_defid ()
+	       != item->get_mappings ().get_defid ())
+	return nullptr;
+
+      common = item;
+    }
+
+  return common;
+}
+
 void
 emit_ambiguous_resolution_error (HIR::MethodCallExpr &expr,
 				 std::set<MethodCandidate> &candidates)
@@ -1514,6 +1552,139 @@ handle_multiple_candidates (HIR::MethodCallExpr &expr,
   return found;
 }
 
+// Checks expr against signature of method, then use inferred trait args to
+// select and instantiate the matching implementation
+void
+TypeCheckExpr::check_shared_trait_method_call (
+  HIR::MethodCallExpr &expr, TyTy::BaseType *receiver,
+  const TraitItemReference &method, const std::set<MethodCandidate> &candidates)
+{
+  const auto locus = expr.get_locus ();
+
+  TraitReference *trait = nullptr;
+  bool found = context->lookup_trait_reference (
+    method.get_parent_trait_mappings ().get_defid (), &trait);
+  rust_assert (found);
+
+  TyTy::TypeBoundPredicate bound (*trait, BoundPolarity::RegularBound, locus);
+  const auto &params = bound.get_substs ();
+  auto trait_arg = TyTy::TyVar::get_implicit_infer_var (locus);
+  TyTy::SubstitutionArgumentMappings trait_args (
+    {{&params[0], receiver}, {&params[1], trait_arg.get_tyty ()}}, {},
+    bound.get_used_arguments ().get_regions (), locus);
+  bound.apply_argument_mappings (trait_args, false);
+
+  auto item = bound.lookup_associated_item (&method);
+  rust_assert (item.has_value ());
+  auto *signature = item->get_tyty_for_receiver (receiver);
+  if (signature->get_kind () == TyTy::TypeKind::ERROR)
+    return;
+
+  auto *ret = TyTy::TypeCheckMethodCallExpr::go (static_cast<TyTy::FnType *> (
+						   signature),
+						 expr, receiver, context);
+  if (ret == nullptr || (ret->get_kind () == TyTy::TypeKind::ERROR))
+    return;
+
+  // re-reading generic param from type ctx after checking args
+  auto *wanted = trait_arg.get_tyty ()->destructure ();
+  if (wanted->contains_infer () != nullptr)
+    {
+      rust_error_at (locus, "cannot infer the trait argument for %qs",
+		     method.get_identifier ().c_str ());
+      return;
+    }
+
+  // find best impl that matches with wanted
+  const MethodCandidate *winner = nullptr;
+  TyTy::BaseType *winner_pattern = nullptr;
+  for (const auto &candidate : candidates)
+    {
+      auto *impl = candidate.candidate.item.impl.parent;
+      auto impl_bound
+	= get_predicate_from_bound (impl->get_trait_ref (), impl->get_type (),
+				    impl->get_polarity ());
+      if (impl_bound.is_error ())
+	return;
+
+      const auto &args
+	= impl_bound.get_substitution_arguments ().get_mappings ();
+      rust_assert (args.size () == 2);
+      auto *pattern = args[1].get_tyty ();
+
+      // attempt to unify pattern with wanted, skip if unable to
+      auto *match
+	= unify_site_and (UNKNOWN_HIRID, TyTy::TyWithLocation (pattern),
+			  TyTy::TyWithLocation (wanted), locus, false, false,
+			  true, true, true, false);
+      if (match->get_kind () == TyTy::TypeKind::ERROR)
+	continue;
+
+      if (winner != nullptr)
+	{
+	  rust_error_at (locus, "multiple implementations match %qs",
+			 method.get_identifier ().c_str ());
+	  return;
+	}
+      winner = &candidate;
+      winner_pattern = pattern;
+    }
+
+  if (winner == nullptr)
+    {
+      rust_error_at (locus,
+		     "no implementation of %qs matches trait argument %qs",
+		     method.get_identifier ().c_str (),
+		     wanted->get_name ().c_str ());
+      return;
+    }
+
+  // resolve any generic param substitution if winner has generic params
+  auto *impl_fn = static_cast<TyTy::FnType *> (winner->candidate.ty);
+  TyTy::BaseType *resolved_fn = impl_fn;
+  if (impl_fn->get_num_substitutions () != 0)
+    {
+      std::vector<TyTy::SubstitutionArg> args;
+      for (const auto &param : impl_fn->get_substs ())
+	{
+	  auto var = TyTy::TyVar::get_implicit_infer_var (locus);
+	  args.emplace_back (&param, var.get_tyty ());
+	}
+
+      TyTy::SubstitutionArgumentMappings impl_args (
+	std::move (args), {}, impl_fn->get_used_arguments ().get_regions (),
+	locus);
+      auto *pattern = SubstMapperInternal::Resolve (winner_pattern, impl_args);
+      auto *matched = unify_site (expr.get_mappings ().get_hirid (),
+				  TyTy::TyWithLocation (pattern),
+				  TyTy::TyWithLocation (wanted), locus);
+      if (matched->get_kind () == TyTy::TypeKind::ERROR)
+	return;
+
+      for (auto &arg : impl_args.get_mappings ())
+	{
+	  auto *param = arg.get_param_mapping ();
+	  auto *type = TyTy::TyVar (arg.get_tyty ()->get_ref ()).get_tyty ();
+	  arg = TyTy::SubstitutionArg (param, type);
+	}
+
+      resolved_fn = SubstMapperInternal::Resolve (impl_fn, impl_args);
+    }
+
+  context->insert_type (expr.get_method_name ().get_mappings (), resolved_fn);
+  context->insert_autoderef_mappings (
+    expr.get_receiver ().get_mappings ().get_hirid (), {});
+
+  auto *impl_item = winner->candidate.item.impl.impl_item;
+  auto &nr_ctx = Resolver2_0::FinalizedNameResolutionContext::get ();
+  nr_ctx.map_usage (Resolver2_0::Usage (expr.get_mappings ().get_nodeid ()),
+		    Resolver2_0::Definition (
+		      impl_item->get_impl_mappings ().get_nodeid ()),
+		    Resolver2_0::Namespace::Values);
+
+  infered = ret;
+}
+
 void
 TypeCheckExpr::visit (HIR::MethodCallExpr &expr)
 {
@@ -1544,7 +1715,18 @@ TypeCheckExpr::visit (HIR::MethodCallExpr &expr)
   gcc::optional<const MethodCandidate &> candidate = *candidates.begin ();
 
   if (candidates.size () > 1)
-    candidate = handle_multiple_candidates (expr, candidates);
+    {
+      const auto &segment = expr.get_method_name ().get_segment ();
+      const auto *common_trait = common_trait_method (candidates, segment);
+
+      if (common_trait)
+	{
+	  check_shared_trait_method_call (expr, receiver_tyty, *common_trait,
+					  candidates);
+	  return;
+	}
+      candidate = handle_multiple_candidates (expr, candidates);
+    }
 
   if (!candidate)
     return;

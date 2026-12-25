@@ -27,6 +27,8 @@
 namespace Rust {
 namespace Resolver {
 
+struct MethodCandidate;
+
 class TypeCheckExpr : private TypeCheckBase, private HIR::HIRExpressionVisitor
 {
 public:
@@ -135,6 +137,12 @@ private:
 			 size_t offset, TyTy::BaseType *tyseg,
 			 const Analysis::NodeMapping &expr_mappings,
 			 location_t expr_locus);
+
+  void
+  check_shared_trait_method_call (HIR::MethodCallExpr &expr,
+				  TyTy::BaseType *receiver,
+				  const TraitItemReference &method,
+				  const std::set<MethodCandidate> &candidates);
 
   bool
   validate_arithmetic_type (const TyTy::BaseType *tyty,
