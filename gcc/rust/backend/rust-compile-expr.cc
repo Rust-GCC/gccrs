@@ -510,6 +510,11 @@ CompileExpr::visit (HIR::TypeCastExpr &expr)
 	= resolve_adjustments (*adjustments, casted_expr, expr.get_locus ());
     }
 
+  if (const auto &adt = casted_tyty->destructure ()->try_as<TyTy::ADTType> ())
+    if (adt->is_enum ())
+      casted_expr
+	= Backend::struct_field_expression (casted_expr, 0, expr.get_locus ());
+
   translated
     = type_cast_expression (type_to_cast_to, casted_expr, expr.get_locus ());
 }
@@ -676,8 +681,33 @@ CompileExpr::visit (HIR::StructExprStruct &struct_expr)
 	&variant_id);
       rust_assert (ok);
 
-      ok = adt->lookup_variant_by_id (variant_id, &variant);
+      int union_disriminator = -1;
+      ok
+	= adt->lookup_variant_by_id (variant_id, &variant, &union_disriminator);
       rust_assert (ok);
+
+      tree compiled_adt_type = TyTyResolveCompile::compile (ctx, tyty);
+
+      HIR::Expr &discrim_expr = variant->get_discriminant ();
+      tree discrim_expr_node = CompileExpr::Compile (discrim_expr, ctx);
+      tree folded_discrim_expr = fold_expr (discrim_expr_node);
+      tree qualifier = folded_discrim_expr;
+
+      tree enum_root_fields = TYPE_FIELDS (compiled_adt_type);
+      tree payload_root = DECL_CHAIN (enum_root_fields);
+
+      tree payload
+	= Backend::constructor_expression (TREE_TYPE (payload_root), true, {},
+					   union_disriminator,
+					   struct_expr.get_locus ());
+
+      std::vector<tree> ctor_arguments = {qualifier, payload};
+
+      translated
+	= Backend::constructor_expression (compiled_adt_type, 0, ctor_arguments,
+					   -1, struct_expr.get_locus ());
+
+      return;
     }
   else
     {
@@ -821,8 +851,8 @@ CompileExpr::visit (HIR::StructExprStructFields &struct_expr)
   tree folded_discrim_expr = fold_expr (discrim_expr_node);
   tree qualifier = folded_discrim_expr;
 
-  tree enum_root_files = TYPE_FIELDS (compiled_adt_type);
-  tree payload_root = DECL_CHAIN (enum_root_files);
+  tree enum_root_fields = TYPE_FIELDS (compiled_adt_type);
+  tree payload_root = DECL_CHAIN (enum_root_fields);
 
   tree payload = Backend::constructor_expression (TREE_TYPE (payload_root),
 						  adt->is_enum (), arguments,
