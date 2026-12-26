@@ -1127,6 +1127,15 @@ Mappings::get_auto_traits ()
   return auto_traits;
 }
 
+bool
+Mappings::is_auto_trait (DefId defid)
+{
+  for (auto t : get_auto_traits ())
+    if (t->get_mappings ().get_defid () == defid)
+      return true;
+  return false;
+}
+
 void
 Mappings::add_capture (NodeId closure, NodeId definition)
 {
