@@ -3,6 +3,5 @@
 
 fn main() {
     let a: i32 = 123;
-    let b = a as char;
-    // { dg-error "cannot cast .i32. as .char., only .u8. can be cast as .char." "" { target *-*-* } .-1 }
+    let b = a as char; // { dg-error "only .u8. can be cast as .char., not .i32." }
 }

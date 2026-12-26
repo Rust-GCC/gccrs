@@ -3,9 +3,9 @@
 
 fn main() {
     let x = 5;
-    let x_is_nonzero = x as bool; // { dg-error "cannot cast .<integer>. as .bool." }
+    let x_is_nonzero = x as bool; // { dg-error "cannot cast as .bool." }
 
-    0u32 as char; // { dg-error "cannot cast .u32. as .char., only .u8. can be cast as .char." }
+    0u32 as char; // { dg-error "only .u8. can be cast as .char., not .u32." }
 
     let x = &[1_usize, 2] as [usize]; // { dg-error "cast to unsized type: .& .usize; 2.. as ..usize.." }
 

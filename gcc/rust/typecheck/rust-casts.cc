@@ -64,6 +64,26 @@ TypeCastRules::check (bool emit_error)
   return TypeCoercionRules::CoercionResult::get_error ();
 }
 
+static bool
+is_c_enum (const TyTy::ADTType *adt)
+{
+  if (adt->is_enum ())
+    {
+      for (const auto &variant : adt->get_variants ())
+	{
+	  if (variant->is_dataless_variant ())
+	    continue;
+	  else if (variant->get_fields ().empty ())
+	    continue;
+
+	  return false;
+	}
+      return true;
+    }
+
+  return false;
+}
+
 TypeCoercionRules::CoercionResult
 TypeCastRules::cast_rules ()
 {
@@ -310,6 +330,50 @@ TypeCastRules::cast_rules ()
 	}
       break;
 
+    case TyTy::TypeKind::ADT:
+      {
+	const auto *adt = static_cast<TyTy::ADTType *> (from_type);
+	if (adt->is_enum ())
+	  {
+	    if (!is_c_enum (adt))
+	      return TypeCoercionRules::CoercionResult::get_error ();
+
+	    switch (to.get_ty ()->get_kind ())
+	      {
+	      case TyTy::TypeKind::INT:
+	      case TyTy::TypeKind::UINT:
+	      case TyTy::TypeKind::ISIZE:
+	      case TyTy::TypeKind::USIZE:
+		return TypeCoercionRules::CoercionResult{
+		  {}, to.get_ty ()->clone ()};
+
+	      case TyTy::TypeKind::INFER:
+		{
+		  TyTy::InferType *to_infer
+		    = static_cast<TyTy::InferType *> (to.get_ty ());
+
+		  switch (to_infer->get_infer_kind ())
+		    {
+		    case TyTy::InferType::InferTypeKind::GENERAL:
+		    case TyTy::InferType::InferTypeKind::INTEGRAL:
+		      return TypeCoercionRules::CoercionResult{
+			{}, to.get_ty ()->clone ()};
+
+		    default:
+		      return TypeCoercionRules::CoercionResult::get_error ();
+		    }
+		}
+		break;
+
+	      default:
+		return TypeCoercionRules::CoercionResult::get_error ();
+	      }
+	  }
+	else
+	  return TypeCoercionRules::CoercionResult::get_error ();
+      }
+      break;
+
     default:
       return TypeCoercionRules::CoercionResult::get_error ();
     }
@@ -376,6 +440,14 @@ void
 TypeCastRules::emit_cast_error (location_t locus, TyTy::TyWithLocation from,
 				TyTy::TyWithLocation to)
 {
+  enum class NeededTy
+  {
+    From,
+    To,
+    Both,
+  } needed_ty
+    = NeededTy::Both;
+
   rich_location r (line_table, locus);
   r.add_range (from.get_locus ());
   r.add_range (to.get_locus ());
@@ -384,13 +456,14 @@ TypeCastRules::emit_cast_error (location_t locus, TyTy::TyWithLocation from,
   switch (to.get_ty ()->get_kind ())
     {
     case TyTy::TypeKind::BOOL:
-      error_msg = "cannot cast %qs as %qs";
+      error_msg = "cannot cast as %qs";
       error_code = ErrorCode::E0054;
+      needed_ty = NeededTy::To;
       break;
     case TyTy::TypeKind::CHAR:
-      error_msg
-	+= "cannot cast %qs as %qs, only %<u8%> can be cast as %<char%>";
+      error_msg = "only %<u8%> can be cast as %<char%>, not %qs";
       error_code = ErrorCode::E0604;
+      needed_ty = NeededTy::From;
       break;
     case TyTy::TypeKind::SLICE:
       error_msg = "cast to unsized type: %qs as %qs";
@@ -402,9 +475,27 @@ TypeCastRules::emit_cast_error (location_t locus, TyTy::TyWithLocation from,
       error_code = ErrorCode::E0606;
       break;
     }
-  rust_error_at (r, error_code, error_msg.c_str (),
-		 from.get_ty ()->get_name ().c_str (),
-		 to.get_ty ()->get_name ().c_str ());
+
+  if (auto adt = from.get_ty ()->destructure ()->try_as<TyTy::ADTType> ())
+    {
+      if (!is_c_enum (adt))
+	{
+	  error_msg = "non-primitive cast: %qs as %qs";
+	  error_code = ErrorCode::E0605;
+	  needed_ty = NeededTy::Both;
+	}
+    }
+
+  if (needed_ty == NeededTy::Both)
+    rust_error_at (r, error_code, error_msg.c_str (),
+		   from.get_ty ()->get_name ().c_str (),
+		   to.get_ty ()->get_name ().c_str ());
+  else if (needed_ty == NeededTy::To)
+    rust_error_at (r, error_code, error_msg.c_str (),
+		   to.get_ty ()->get_name ().c_str ());
+  else
+    rust_error_at (r, error_code, error_msg.c_str (),
+		   from.get_ty ()->get_name ().c_str ());
 }
 
 } // namespace Resolver
