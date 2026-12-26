@@ -470,6 +470,8 @@ public:
 
   void insert_auto_trait (HIR::Trait *trait);
   std::vector<HIR::Trait *> &get_auto_traits ();
+  bool is_auto_trait (DefId defid);
+
   void add_capture (NodeId closure, NodeId definition);
   gcc::optional<std::vector<NodeId>> lookup_captures (NodeId closure);
 

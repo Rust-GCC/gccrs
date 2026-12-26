@@ -40,6 +40,7 @@
 #include "options.h"
 #include "rust-compile-base.h"
 #include "rust-compile-context.h"
+#include "text-range-label.h"
 
 namespace Rust {
 namespace Resolver {
@@ -846,6 +847,36 @@ TypeCheckItem::resolve_impl_block (HIR::ImplBlock &impl_block)
   TyTy::RegionConstraints region_constraints = std::move (result.second);
 
   TyTy::BaseType *self = resolve_impl_block_self (impl_block);
+
+  if (const auto *dyn = self->try_as<TyTy::DynamicObjectType> ())
+    {
+      bool has_nominal_trait = false;
+      for (const auto &bound : dyn->get_specified_bounds ())
+	{
+	  if (!mappings.is_auto_trait (bound.get_id ()))
+	    {
+	      has_nominal_trait = true;
+	      break;
+	    }
+	}
+
+      if (dyn->num_specified_bounds () > 0 && !has_nominal_trait)
+	{
+	  location_t type_locus = impl_block.get_type ().get_locus ();
+	  auto label = text_range_label ("impl requires a nominal type");
+	  rich_location r (line_table, type_locus, &label);
+	  rust_error_at (r, ErrorCode::E0118,
+			 "no nominal type found for inherent implementation");
+	  rust_inform (
+	    type_locus,
+	    "either implement a trait on it or create a newtype to wrap "
+	    "it instead");
+
+	  infered
+	    = new TyTy::ErrorType (impl_block.get_mappings ().get_hirid ());
+	  return;
+	}
+    }
 
   for (auto &impl_item : impl_block.get_impl_items ())
     TypeCheckImplItem::Resolve (impl_block, *impl_item, self, substitutions);
