@@ -648,20 +648,77 @@ TypeCheckType::resolve_segments (
   return tyseg;
 }
 
+static void
+check_trait_object_bounds (
+  location_t type_locus,
+  const std::vector<TyTy::TypeBoundPredicate> &specified_bounds)
+{
+  auto &mappings = Analysis::Mappings::get ();
+
+  gcc::optional<location_t> first_non_auto_loc = gcc::nullopt;
+  gcc::optional<location_t> second_non_auto_loc = gcc::nullopt;
+
+  for (auto &bound : specified_bounds)
+    {
+      if (mappings.is_auto_trait (bound.get_id ()))
+	continue;
+
+      if (first_non_auto_loc.has_value ())
+	{
+	  second_non_auto_loc = bound.get_locus ();
+	  break;
+	}
+      first_non_auto_loc = bound.get_locus ();
+    }
+
+  if (second_non_auto_loc.has_value ())
+    {
+      std::stringstream hint_new_trait;
+      bool first = true;
+      for (const auto &bound : specified_bounds)
+	{
+	  if (mappings.is_auto_trait (bound.get_id ()))
+	    continue;
+	  if (!first)
+	    hint_new_trait << " + ";
+	  hint_new_trait << bound.get_name ();
+	  first = false;
+	}
+
+      auto label1 = text_range_label ("additional non-auto trait");
+      rich_location r (line_table, *second_non_auto_loc, &label1);
+      auto label2 = text_range_label ("first non-auto trait");
+      r.add_range (*first_non_auto_loc, SHOW_RANGE_WITHOUT_CARET, &label2);
+
+      rust_error_at (
+	r, ErrorCode::E0225,
+	"only auto traits can be used as additional traits in a trait object");
+      rust_inform (
+	*second_non_auto_loc,
+	"consider creating a new trait with all of these as super-traits and "
+	"using that trait here instead: %<trait NewTrait: %s {}%>",
+	hint_new_trait.str ().c_str ());
+      rust_inform (
+	*second_non_auto_loc,
+	"auto-traits like %<Send%> and %<Sync%> are traits that have "
+	"special properties; for more information on them, visit "
+	"<https://doc.rust-lang.org/reference/"
+	"special-types-and-traits.html#auto-traits>");
+    }
+}
+
 void
 TypeCheckType::visit (HIR::TraitObjectType &type)
 {
   std::vector<TyTy::TypeBoundPredicate> specified_bounds;
+  bool has_trait_bound = false;
   for (auto &bound : type.get_type_param_bounds ())
     {
-      // TODO: here we need to check if there are additional bounds that aren't
-      // auto traits. this is an error. for example, `dyn A + Sized + Sync` is
-      // okay, because Sized and Sync are both auto traits but `dyn A + Copy +
-      // Clone` is not okay and should error out.
-
       if (bound->get_bound_type ()
 	  != HIR::TypeParamBound::BoundType::TRAITBOUND)
 	continue;
+
+      has_trait_bound = true;
 
       HIR::TypeParamBound &b = *bound.get ();
       HIR::TraitBound &trait_bound = static_cast<HIR::TraitBound &> (b);
@@ -690,6 +747,12 @@ TypeCheckType::visit (HIR::TraitObjectType &type)
 	  rust_warning_at (type.get_locus (), OPT_Wunused,
 			   "this trait object has a %<Drop%> bound, which has "
 			   "no effect");
+
+  if (!has_trait_bound)
+    rust_error_at (type.get_locus (), ErrorCode::E0224,
+		   "at least one trait is required for an object type");
+  else
+    check_trait_object_bounds (type.get_locus (), specified_bounds);
 
   RustIdent ident{CanonicalPath::create_empty (), type.get_locus ()};
   translated
