@@ -244,7 +244,7 @@ proc check_no_messages_and_pattern_nocache {basename pattern args} {
     if { [string match "" $lines] } {
 	set chan [open "$output"]
 	set invert [regexp {^!(.*)} $pattern dummy pattern]
-	set ok [expr { [regexp $pattern [read $chan]] != $invert }]
+	set ok [expr { [regexp -- $pattern [read $chan]] != $invert }]
 	close $chan
     }
 
@@ -2585,6 +2585,26 @@ proc check_effective_target_riscv_xxtvarith_ok { } {
     } "-march=${gcc_march}_xxtvarith"]
 }
 
+# Return 1 if the target can execute XXTVcoder instructions.
+
+proc check_effective_target_riscv_xxtvcoder_ok { } {
+    if { [check_effective_target_rv32] } {
+	set opts "-march=rv32gcv_xxtvcoder -mabi=ilp32d"
+    } else {
+	set opts "-march=rv64gcv_xxtvcoder -mabi=lp64d"
+    }
+
+    return [check_runtime riscv_xxtvcoder_exec {
+	int main ()
+	{
+	    __asm__ volatile ("vsetivli zero,1,e8,m1,ta,ma\n\t"
+			  "vmv.v.i v8,0\n\t"
+			  "xt.vabd.vi v8,v8,0" : : : "v8");
+	    return 0;
+	}
+    } $opts]
+}
+
 # Return 1 if we can execute code when using dg-add-options riscv_zfh
 
 proc check_effective_target_riscv_zfh_ok { } {
@@ -3395,6 +3415,38 @@ proc check_effective_target_avx512f_runtime { } {
 	return 1
     }
     return 0
+}
+
+# Return 1 if the target can compile and execute AVX512BW.
+
+proc check_effective_target_avx512bw_runtime { } {
+    if { ![check_effective_target_x86]
+         || ![check_effective_target_avx512bw] } {
+        return 0
+    }
+    return [check_runtime avx512bw_runtime {
+        int
+        main (void)
+        {
+          return !__builtin_cpu_supports ("avx512bw");
+        }
+    }]
+}
+
+# Return 1 if the target can compile and execute AVX512VL.
+
+proc check_effective_target_avx512vl_runtime { } {
+    if { ![check_effective_target_x86]
+         || ![check_effective_target_avx512vl] } {
+        return 0
+    }
+    return [check_runtime avx512vl_runtime {
+        int
+        main (void)
+        {
+          return !__builtin_cpu_supports ("avx512vl");
+        }
+    }]
 }
 
 # Return 1 if bmi2 instructions can be compiled.
@@ -4929,37 +4981,57 @@ proc check_effective_target_fixed_point { } {
 # Return 1 if the target supports _BitInt(N), 0 otherwise.
 
 proc check_effective_target_bitint { } {
+    if [check_effective_target_c++] {
+	set opts "-std=c++29"
+    } else {
+	set opts "-std=c23"
+    }
     return [check_no_compiler_messages bitint object {
 	_BitInt (2) a = 1wb;
 	unsigned _BitInt (__BITINT_MAXWIDTH__) b = 0uwb;
-    } "-std=c23"]
+    } $opts]
 }
 
 # Return 1 if the target supports _BitInt(128), 0 otherwise.
 
 proc check_effective_target_bitint128 { } {
+    if [check_effective_target_c++] {
+	set opts "-std=c++29"
+    } else {
+	set opts "-std=c23"
+    }
     return [check_no_compiler_messages bitint128 object {
 	_BitInt (2) a = 1wb;
 	unsigned _BitInt (128) b = 0uwb;
-    } "-std=c23"]
+    } $opts]
 }
 
 # Return 1 if the target supports _BitInt(575), 0 otherwise.
 
 proc check_effective_target_bitint575 { } {
+    if [check_effective_target_c++] {
+	set opts "-std=c++29"
+    } else {
+	set opts "-std=c23"
+    }
     return [check_no_compiler_messages bitint575 object {
 	_BitInt (2) a = 1wb;
 	unsigned _BitInt (575) b = 0uwb;
-    } "-std=c23"]
+    } $opts]
 }
 
 # Return 1 if the target supports _BitInt(65535), 0 otherwise.
 
 proc check_effective_target_bitint65535 { } {
+    if [check_effective_target_c++] {
+	set opts "-std=c++29"
+    } else {
+	set opts "-std=c23"
+    }
     return [check_no_compiler_messages bitint65535 object {
 	_BitInt (2) a = 1wb;
 	unsigned _BitInt (65535) b = 0uwb;
-    } "-std=c23"]
+    } $opts]
 }
 
 # Return 1 if the target supports compiling decimal floating point,
@@ -8467,6 +8539,17 @@ proc check_effective_target_arm_eabi { } {
     }]
 }
 
+# Return 1 if this is a target that uses the Arm EABI unwinding table format.
+# Most Arm EABI targets do this, as does the TIC6X port.
+proc check_effective_target_arm_eabi_eh { } {
+    return [check_no_compiler_messages arm_eabi_eh object {
+	#include <unwind.h>
+	#if !defined (__ARM_EABI_UNWINDER__) || defined (__ARM_DWARF_EH__)
+	#error Not using the Arm EABI unwinder
+	#endif
+    }]
+}
+
 # Return 1 if this is an ARM target that adheres to the hard-float variant of
 # the ABI for the ARM Architecture (e.g. -mfloat-abi=hard).
 
@@ -10277,7 +10360,7 @@ proc check_vect_slp_store_usage { pattern macro } {
       remote_file build delete $output
 
       # Check pattern exits in lines, set it to zero if not found.
-      if { [regexp $pattern $lines] } then {
+      if { [regexp -- $pattern $lines] } then {
 	return 1
       }
 
@@ -14087,16 +14170,6 @@ proc scan-ltrans-tree-dump-dem_required_options {} {
 }
 proc scan-ltrans-tree-dump-dem-not_required_options {} {
     return "-flto-partition=one"
-}
-
-# Return 1 if the target uses comdat groups.
-
-proc check_effective_target_comdat_group {} {
-    return [check_no_messages_and_pattern comdat_group "\.section\[^\n\r]*,comdat|\.group\[^\n\r]*,#comdat" assembly {
-	// C++
-	inline int foo () { return 1; }
-	int (*fn) () = foo;
-    }]
 }
 
 # Return 1 if target supports __builtin_eh_return

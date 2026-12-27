@@ -61,6 +61,11 @@ enum detection_mode : uint16_t {
 #define CONTRACT_ASSERTION_KIND(NODE) \
   (TREE_OPERAND (CONTRACT_CHECK (NODE), 1))
 
+/* True if a terminating semantics is explicit through
+   assertion-control-specifier.  */
+#define CONTRACT_EXPLICITLY_ENFORCED(NODE) \
+  (TREE_LANG_FLAG_4 (CONTRACT_CHECK (NODE)))
+
 #define CONTRACT_CHECK(NODE) \
   (TREE_CHECK3 (NODE, ASSERTION_STMT, PRECONDITION_STMT, POSTCONDITION_STMT))
 
@@ -149,6 +154,7 @@ enum contract_match_kind
 extern void init_contracts			(void);
 
 extern tree grok_contract			(tree, tree, tree, cp_expr, location_t);
+extern location_t get_contract_end_loc		(tree);
 extern tree build_contract_specifiers		(vec<tree, va_gc> *);
 extern tree contract_specifiers_concat		(tree, tree);
 extern tree finish_contract_condition		(cp_expr);

@@ -51,6 +51,17 @@ along with GCC; see the file COPYING3.  If not see
 #include "tree-ssa-live.h"
 #include "tree-outof-ssa.h"
 
+extern bool gimple_masked_comparison (tree, tree *, tree (*) (tree));
+extern bool gimple_len_masked_comparison (tree, tree *, tree (*) (tree));
+
+/* Do not look through definitions that TER cannot replace at expansion.  */
+
+static tree
+ter_valueize (tree name)
+{
+  return get_gimple_for_ssa_name (name) ? name : NULL_TREE;
+}
+
 static void prepare_float_lib_cmp (rtx, rtx, enum rtx_code, rtx *,
 				   machine_mode *);
 static rtx expand_unop_direct (machine_mode, optab, rtx, rtx, int);
@@ -5034,119 +5045,119 @@ emit_cmp_and_jump_insns (rtx x, rtx y, enum rtx_code comparison, rtx size,
 	  tree masked_op = NULL_TREE;
 	  tree len_op = NULL_TREE;
 	  tree len_bias = NULL_TREE;
+
 	  /* First determine if the operation should be masked or unmasked.  */
-	  if (is_gimple_assign (def_stmt)
-	      && gimple_assign_rhs_code (def_stmt) == BIT_AND_EXPR)
+	  tree cmp_ops[3];
+	  if (gimple_masked_comparison (val, cmp_ops, ter_valueize))
 	    {
-	      /* See if one side if a comparison, if so use the other side as
-		 the mask.  */
-	      gimple *mask_def = NULL;
-	      tree rhs1 = gimple_assign_rhs1 (def_stmt);
-	      tree rhs2 = gimple_assign_rhs2 (def_stmt);
-	      if (TREE_CODE (rhs1) == SSA_NAME
-		  && (mask_def = get_gimple_for_ssa_name (rhs1))
-		  && is_gimple_assign (mask_def)
-		  && TREE_CODE_CLASS (gimple_assign_rhs_code (mask_def)))
-		masked_op = rhs2;
-	      else if (TREE_CODE (rhs2) == SSA_NAME
-		       && (mask_def = get_gimple_for_ssa_name (rhs2))
-		       && is_gimple_assign (mask_def)
-		       && TREE_CODE_CLASS (gimple_assign_rhs_code (mask_def)))
-		masked_op = rhs1;
-
-	      if (masked_op)
-		def_stmt = mask_def;
+	      def_stmt = get_gimple_for_ssa_name (cmp_ops[0]);
+	      masked_op = cmp_ops[1];
 	    }
-	    /* Else check to see if we're a LEN target.  */
-	  else if (is_gimple_call (def_stmt)
-		   && gimple_call_internal_p (def_stmt)
-		   && gimple_call_internal_fn (def_stmt) == IFN_VCOND_MASK_LEN)
+	  else if (gimple_len_masked_comparison (val, cmp_ops, ter_valueize))
 	    {
-	      /* Example to consume:
-
-		   a = _59 != vect__4.17_75;
-		   vcmp = .VCOND_MASK_LEN (a, { -1, ... }, { 0, ... }, _90, 0);
-		   if (vcmp != { 0, ... })
-
-		and transform into
-
-		   if (cond_len_vec_cbranch_any ({-1, ...}, a, _90, 0)).  */
-	      gcall *call = dyn_cast <gcall *> (def_stmt);
-	      tree true_branch = gimple_call_arg (call, 1);
-	      tree false_branch = gimple_call_arg (call, 2);
-	      if (integer_minus_onep (true_branch)
-		  && integer_zerop (false_branch))
+	      def_stmt = get_gimple_for_ssa_name (cmp_ops[0]);
+	      len_op = cmp_ops[1];
+	      len_bias = cmp_ops[2];
+	    }
+	  else if (gimple_call_internal_p (def_stmt, IFN_COND_VEC_CMP)
+		   || gimple_call_internal_p (def_stmt, IFN_COND_LEN_VEC_CMP))
+	    {
+	      masked_op = gimple_call_arg (def_stmt, 1);
+	      if (gimple_call_internal_p (def_stmt, IFN_COND_LEN_VEC_CMP))
 		{
-		  len_op = gimple_call_arg (call, 3);
-		  len_bias = gimple_call_arg (call, 4);
-		  tree arg0 = gimple_call_arg (call, 0);
-
-		  if (TREE_CODE (arg0) == SSA_NAME)
-		    def_stmt = get_gimple_for_ssa_name (arg0);
+		  len_op = gimple_call_arg (def_stmt, 4);
+		  len_bias = gimple_call_arg (def_stmt, 5);
 		}
 	    }
 
 	  enum insn_code icode;
 	  if (def_stmt
-	      && is_gimple_assign (def_stmt)
-	      && TREE_CODE_CLASS (gimple_assign_rhs_code (def_stmt))
-		   == tcc_comparison)
+	      && ((is_gimple_assign (def_stmt)
+		   && TREE_CODE_CLASS (gimple_assign_rhs_code (def_stmt))
+			== tcc_comparison)
+		  || gimple_call_internal_p (def_stmt, IFN_COND_VEC_CMP)
+		  || gimple_call_internal_p (def_stmt, IFN_COND_LEN_VEC_CMP)))
 	    {
 	      class expand_operand ops[5];
 	      rtx_insn *tmp = NULL;
 	      start_sequence ();
-	      tree t_op0 = gimple_assign_rhs1 (def_stmt);
-	      tree t_op1 = gimple_assign_rhs2 (def_stmt);
+	      tree t_op0, t_op1;
+	      tree_code inner_code;
+	      if (is_gimple_call (def_stmt))
+		{
+		  t_op0 = gimple_call_arg (def_stmt, 2);
+		  t_op1 = gimple_call_arg (def_stmt, 3);
+		  tree code_arg = gimple_call_arg (def_stmt, 0);
+		  inner_code = (tree_code) tree_to_uhwi (code_arg);
+		}
+	      else
+		{
+		  t_op0 = gimple_assign_rhs1 (def_stmt);
+		  t_op1 = gimple_assign_rhs2 (def_stmt);
+		  inner_code = gimple_assign_rhs_code (def_stmt);
+		}
 	      rtx op0c = expand_normal (t_op0);
 	      rtx op1c = expand_normal (t_op1);
 	      machine_mode mode2 = GET_MODE (op0c);
 
-	      int nops = masked_op ? 3 : (len_op ? 5 : 2);
+	      int nops = len_op ? 5 : (masked_op ? 3 : 2);
 	      int offset = masked_op || len_op ? 1 : 0;
 	      create_input_operand (&ops[offset + 0], op0c, mode2);
 	      create_input_operand (&ops[offset + 1], op1c, mode2);
-	      if (masked_op)
+	      if (len_op)
 		{
-		  auto mask_mode = TYPE_MODE (TREE_TYPE (masked_op));
-		  rtx mask_op = expand_normal (masked_op);
-		  create_input_operand (&ops[0], mask_op, mask_mode);
-		}
-	      else if (len_op)
-		{
+		  machine_mode mask_mode;
+		  rtx mask_op;
 		  rtx len_rtx = expand_normal (len_op);
 		  rtx len_bias_rtx = expand_normal (len_bias);
-		  tree lhs = gimple_get_lhs (def_stmt);
-		  auto mask_mode = TYPE_MODE (TREE_TYPE (lhs));
+		  if (masked_op)
+		    {
+		      mask_mode = TYPE_MODE (TREE_TYPE (masked_op));
+		      mask_op = expand_normal (masked_op);
+		    }
+		  else
+		    {
+		      tree lhs = gimple_get_lhs (def_stmt);
+		      mask_mode = TYPE_MODE (TREE_TYPE (lhs));
+		      mask_op = CONSTM1_RTX (mask_mode);
+		    }
 		  /* ??? We could use something like internal_fn's
 		     add_mask_else_and_len_args here.  Currently it
 		     only supports a fixed, consecutive order of
 		     mask and len, though.  */
-		  create_input_operand (&ops[0], CONSTM1_RTX (mask_mode),
-					mask_mode);
+		  create_input_operand (&ops[0], mask_op, mask_mode);
 		  create_convert_operand_from
 		    (&ops[3], len_rtx, TYPE_MODE (TREE_TYPE (len_op)),
 		     TYPE_UNSIGNED (TREE_TYPE (len_op)));
 		  create_input_operand (&ops[4], len_bias_rtx, QImode);
 		}
+	      else if (masked_op)
+		{
+		  auto mask_mode = TYPE_MODE (TREE_TYPE (masked_op));
+		  rtx mask_op = expand_normal (masked_op);
+		  create_input_operand (&ops[0], mask_op, mask_mode);
+		}
 
 	      int unsignedp2 = TYPE_UNSIGNED (TREE_TYPE (t_op0));
-	      auto inner_code = gimple_assign_rhs_code (def_stmt);
 	      rtx test2 = NULL_RTX;
 
 	      enum rtx_code comparison2 = get_rtx_code (inner_code, unsignedp2);
 	      if (unsignedp2)
 		comparison2 = unsigned_condition (comparison2);
+
 	      if (comparison == NE)
-		optab = masked_op ? cond_vec_cbranch_any_optab
-				  : len_op ? cond_len_vec_cbranch_any_optab
+		optab = len_op ? cond_len_vec_cbranch_any_optab
+			       : masked_op ? cond_vec_cbranch_any_optab
 					   : vec_cbranch_any_optab;
 	      else
-		optab = masked_op ? cond_vec_cbranch_none_optab
-				  : len_op ? cond_len_vec_cbranch_none_optab
+		optab = len_op ? cond_len_vec_cbranch_none_optab
+			       : masked_op ? cond_vec_cbranch_none_optab
 					   : vec_cbranch_none_optab;
 
-	      if ((icode = optab_handler (optab, mode2))
-		  != CODE_FOR_nothing
+	      /* Predicate comparisons use their own comparison and branch
+		 patterns, which can already test a materialized mask.  */
+	      if (GET_MODE_CLASS (mode2) != MODE_VECTOR_BOOL
+		  && (icode = optab_handler (optab, mode2)) != CODE_FOR_nothing
 		  && maybe_legitimize_operands (icode, 1, nops, ops))
 		{
 		  test2 = gen_rtx_fmt_ee (comparison2, VOIDmode,
@@ -5160,6 +5171,7 @@ emit_cmp_and_jump_insns (rtx x, rtx y, enum rtx_code comparison, rtx size,
 		      rtx bias = len_op ? ops[4].value : NULL_RTX;
 		      emit_cmp_and_jump_insn_1 (test2, mask, len, bias, mode2,
 						label, optab, prob, false);
+
 		      tmp = get_insns ();
 		    }
 		}
@@ -7271,6 +7283,21 @@ expand_compare_and_swap_loop (rtx mem, rtx old_reg, rtx new_reg, rtx_insn *seq)
 }
 
 
+/* Return TARGET, or NULL_RTX if TARGET overlaps MEM, OP1 or OP2, the inputs
+   of an atomic operation whose expansion may write TARGET before it has
+   finished reading them.  */
+
+static rtx
+atomic_target (rtx target, rtx mem, rtx op1 = NULL_RTX, rtx op2 = NULL_RTX)
+{
+  if (target
+      && (reg_overlap_mentioned_p (target, mem)
+	  || (op1 && reg_overlap_mentioned_p (target, op1))
+	  || (op2 && reg_overlap_mentioned_p (target, op2))))
+    return NULL_RTX;
+  return target;
+}
+
 /* This function tries to emit an atomic_exchange instruction.  VAL is written
    to *MEM using memory model MODEL. The previous contents of *MEM are returned,
    using TARGET if possible.  */
@@ -7426,6 +7453,8 @@ expand_sync_lock_test_and_set (rtx target, rtx mem, rtx val)
 {
   rtx ret;
 
+  target = atomic_target (target, mem, val);
+
   /* Try an atomic_exchange first.  */
   ret = maybe_emit_atomic_exchange (target, mem, val, MEMMODEL_SYNC_ACQUIRE);
   if (ret)
@@ -7460,6 +7489,7 @@ expand_atomic_test_and_set (rtx target, rtx mem, enum memmodel model)
   machine_mode mode = GET_MODE (mem);
   rtx ret, trueval, subtarget;
 
+  target = atomic_target (target, mem);
   ret = maybe_emit_atomic_test_and_set (target, mem, model);
   if (ret)
     return ret;
@@ -7524,6 +7554,8 @@ expand_atomic_exchange (rtx target, rtx mem, rtx val, enum memmodel model)
   if (!can_atomic_load_p (mode) && !is_mm_sync (model))
     return NULL_RTX;
 
+  target = atomic_target (target, mem, val);
+
   ret = maybe_emit_atomic_exchange (target, mem, val, model);
 
   /* Next try a compare-and-swap loop for the exchange.  */
@@ -7555,6 +7587,7 @@ expand_atomic_compare_and_swap (rtx *ptarget_bool, rtx *ptarget_oval,
   class expand_operand ops[8];
   enum insn_code icode;
   rtx target_oval, target_bool = NULL_RTX;
+  rtx orig_expected = expected;
   rtx libfunc;
 
   /* If loads are not atomic for the required size and we are not called to
@@ -7568,14 +7601,13 @@ expand_atomic_compare_and_swap (rtx *ptarget_bool, rtx *ptarget_oval,
     expected = copy_to_reg (expected);
 
   /* Make sure we always have some place to put the return oldval.
-     Further, make sure that place is distinct from the input expected,
-     just in case we need that path down below.  */
+     Further, make sure that place is distinct from the inputs.  */
   if (ptarget_oval && *ptarget_oval == const0_rtx)
     ptarget_oval = NULL;
 
   if (ptarget_oval == NULL
-      || (target_oval = *ptarget_oval) == NULL
-      || reg_overlap_mentioned_p (expected, target_oval))
+      || (target_oval = atomic_target (*ptarget_oval, mem, orig_expected,
+				       desired)) == NULL)
     target_oval = gen_reg_rtx (mode);
 
   icode = direct_optab_handler (atomic_compare_and_swap_optab, mode);
@@ -7586,9 +7618,11 @@ expand_atomic_compare_and_swap (rtx *ptarget_bool, rtx *ptarget_oval,
       if (ptarget_bool && *ptarget_bool == const0_rtx)
 	ptarget_bool = NULL;
 
-      /* Make sure we always have a place for the bool operand.  */
+      /* Make sure we always have a place for the bool operand, distinct
+	 from the inputs.  */
       if (ptarget_bool == NULL
-	  || (target_bool = *ptarget_bool) == NULL
+	  || (target_bool = atomic_target (*ptarget_bool, mem, orig_expected,
+					   desired)) == NULL
 	  || GET_MODE (target_bool) != bool_mode)
 	target_bool = gen_reg_rtx (bool_mode);
 
@@ -8235,6 +8269,8 @@ expand_atomic_fetch_op (rtx target, rtx mem, rtx val, enum rtx_code code,
      with atomic loads of the same size.  */
   if (!can_atomic_load_p (mode) && !is_mm_sync (model))
     return NULL_RTX;
+
+  target = atomic_target (target, mem, val);
 
   result = expand_atomic_fetch_op_no_fallback (target, mem, val, code, model,
 					       after);

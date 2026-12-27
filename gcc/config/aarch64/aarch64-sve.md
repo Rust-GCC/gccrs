@@ -3258,11 +3258,12 @@
 (define_insn_and_split "*vec_extract<mode><Vel>_0"
   [(set (match_operand:<VEL> 0 "aarch64_simd_nonimmediate_operand" "=r, w, Utv")
 	(vec_select:<VEL>
-	  (match_operand:SVE_FULL 1 "register_operand" "w, 0, w")
+	  (match_operand:SVE_ALL 1 "register_operand" "w, 0, w")
 	  (parallel [(const_int 0)])))]
   "TARGET_SVE"
   {
-    operands[1] = gen_rtx_REG (<V128>mode, REGNO (operands[1]));
+    machine_mode vq_mode = aarch64_v128_mode (<VEL>mode).require ();
+    operands[1] = gen_rtx_REG (vq_mode, REGNO (operands[1]));
     switch (which_alternative)
       {
 	case 0:
@@ -3283,7 +3284,8 @@
     emit_note (NOTE_INSN_DELETED);
     DONE;
   }
-  [(set_attr "type" "neon_to_gp_q, untyped, neon_store1_one_lane_q")]
+  [(set_attr "type" "neon_to_gp_q, untyped, neon_store1_one_lane_q")
+   (set_attr "arch" "*,*,simd")]
 )
 
 ;; Extract an element from the Advanced SIMD portion of the register.
@@ -8792,13 +8794,110 @@
   }
 )
 
+;; Predicated integer comparisons where the predicate value is provided by the
+;; middle-end.
+;; For example: cmhi p0.d, p1/z, z2.d, z3.d.
+(define_expand "cond_vec_cmp<mode><vpred>"
+  [(set (match_operand:<VPRED> 0 "register_operand")
+	(unspec:<VPRED>
+	  [(match_operand:<VPRED> 2 "register_operand")
+	   (match_operator:<VPRED> 1 "comparison_operator"
+	     [(match_operand:SVE_I 3 "register_operand")
+	      (match_operand:SVE_I 4 "nonmemory_operand")])]
+	  UNSPEC_PRED_Z))]
+  "TARGET_SVE"
+  {
+    aarch64_expand_sve_vec_cmp_int (operands[0], GET_CODE (operands[1]),
+				    operands[3], operands[4], operands[2]);
+    DONE;
+  }
+)
+
+;; Predicated floating-point comparisons where the predicate value is provided
+;; by the middle-end.
+;; For example: fcmgt p0.d, p1/z, z2.d, z3.d.
+(define_expand "cond_vec_cmp<mode><vpred>"
+  [(set (match_operand:<VPRED> 0 "register_operand")
+	(unspec:<VPRED>
+	  [(match_operand:<VPRED> 2 "register_operand")
+	   (match_operator:<VPRED> 1 "comparison_operator"
+	     [(match_operand:SVE_F 3 "register_operand")
+	      (match_operand:SVE_F 4 "nonmemory_operand")])]
+	  UNSPEC_PRED_Z))]
+  "TARGET_SVE"
+  {
+    aarch64_expand_sve_vec_cmp_float (operands[0], GET_CODE (operands[1]),
+				      operands[3], operands[4], operands[2]);
+    DONE;
+  }
+)
+
+;; Operand 1 selects exactly the lanes of the low 128 bits.  Keep this
+;; conversion intact until combine can see how the mask was produced.
+(define_insn_and_split "@aarch64_simd_mask_to_pred<mode>"
+  [(set (match_operand:<VPRED> 0 "register_operand" "=Upa")
+	(unspec:<VPRED>
+	  [(match_operand:<VPRED> 1 "register_operand" "Upl")
+	   (match_operand:VQ_I 2 "register_operand" "w")]
+	  UNSPEC_SIMD_MASK_TO_PRED))
+   (clobber (reg:CC_NZC CC_REGNUM))]
+  "TARGET_SIMD && TARGET_SVE && !BYTES_BIG_ENDIAN"
+  "#"
+  "&& 1"
+  [(const_int 0)]
+  {
+    machine_mode full
+      = aarch64_full_sve_mode (GET_MODE_INNER (<MODE>mode)).require ();
+    rtx data = force_lowpart_subreg (full, operands[2], <MODE>mode);
+    aarch64_expand_sve_vec_cmp_int (operands[0], NE, data, CONST0_RTX (full),
+				    operands[1]);
+    DONE;
+  }
+)
+
+;; Compare the original operands under the low-Q predicate.  For floating
+;; point this evaluates exactly the lanes that the Adv. SIMD compare would.
+(define_insn_and_split "*aarch64_simd_cmp_to_pred<mode>"
+  [(set (match_operand:<VPRED> 0 "register_operand" "=Upa")
+	(unspec:<VPRED>
+	  [(match_operand:<VPRED> 1 "register_operand" "Upl")
+	   (neg:<V_INT_EQUIV>
+	     (match_operator:<V_INT_EQUIV> 2 "ordered_comparison_operator"
+	       [(match_operand:VQ_ADDP 3 "register_operand" "w")
+		(match_operand:VQ_ADDP 4 "aarch64_simd_reg_or_zero" "wDz")]))]
+	  UNSPEC_SIMD_MASK_TO_PRED))
+   (clobber (reg:CC_NZC CC_REGNUM))]
+  "TARGET_SIMD && TARGET_SVE && !BYTES_BIG_ENDIAN"
+  "#"
+  "&& 1"
+  [(const_int 0)]
+  {
+    machine_mode full
+      = aarch64_full_sve_mode (GET_MODE_INNER (<MODE>mode)).require ();
+    rtx lhs = force_lowpart_subreg (full, operands[3], <MODE>mode);
+    rtx rhs;
+    if (CONSTANT_P (operands[4]))
+      rhs = CONST0_RTX (full);
+    else
+      rhs = force_lowpart_subreg (full, operands[4], <MODE>mode);
+
+    rtx_code code = GET_CODE (operands[2]);
+    if (FLOAT_MODE_P (<MODE>mode))
+      aarch64_expand_sve_vec_cmp_float (operands[0], code, lhs, rhs,
+					operands[1]);
+    else
+      aarch64_expand_sve_vec_cmp_int (operands[0], code, lhs, rhs, operands[1]);
+    DONE;
+  }
+)
+
 ;; Predicated integer comparisons.
 ;;
 ;; For unpacked vectors, only the lowpart element in each input container
 ;; has a defined value, and only the predicate bits associated with
 ;; those elements are defined.  For example, when comparing two VNx2SIs:
 ;;
-;; - The VNx2SIs can be seem as VNx2DIs in which the low halves of each
+;; - The VNx2SIs can be seen as VNx2DIs in which the low halves of each
 ;;   DI container store an SI element.  The upper bits of each DI container
 ;;   are undefined.
 ;;
@@ -10494,19 +10593,38 @@
 
 ;; Like EXT, but start at the first active element.
 (define_insn "@aarch64_sve_splice<mode>"
-  [(set (match_operand:SVE_FULL 0 "register_operand")
-	(unspec:SVE_FULL
+  [(set (match_operand:SVE_ALL 0 "register_operand")
+	(unspec:SVE_ALL
 	  [(match_operand:<VPRED> 1 "register_operand")
-	   (match_operand:SVE_FULL 2 "register_operand")
-	   (match_operand:SVE_FULL 3 "register_operand")]
+	   (match_operand:SVE_ALL 2 "register_operand")
+	   (match_operand:SVE_ALL 3 "register_operand")]
 	  UNSPEC_SVE_SPLICE))]
   "TARGET_SVE"
   {@ [ cons: =0 , 1   , 2 , 3 ; attrs: movprfx ]
-     [ w        , Upl , 0 , w ; *              ] splice\t%0.<Vetype>, %1, %0.<Vetype>, %3.<Vetype>
-     [ ?&w      , Upl , w , w ; yes            ] movprfx\t%0, %2\;splice\t%0.<Vetype>, %1, %0.<Vetype>, %3.<Vetype>
+     [ w        , Upl , 0 , w ; *              ] splice\t%0.<Vctype>, %1, %0.<Vctype>, %3.<Vctype>
+     [ ?&w      , Upl , w , w ; yes            ] movprfx\t%0, %2\;splice\t%0.<Vctype>, %1, %0.<Vctype>, %3.<Vctype>
   }
   [(set_attr "sve_type" "sve_int_extract")]
 )
+
+;; Vectorizer EXTRACT_FIRST_ACTIVE implementation.
+;; For example: splice z0.d, p1, z0.d, z2.d; mov x0, z0.d[0].
+(define_expand "extract_first_active_<mode>"
+  [(set (match_operand:<VEL> 0 "register_operand")
+	(unspec:<VEL>
+	  [(match_operand:<VPRED> 1 "register_operand")
+	   (match_operand:SVE_ALL 2 "register_operand")]
+	  UNSPEC_SVE_SPLICE))]
+  "TARGET_SVE"
+{
+  rtx dest = gen_reg_rtx (<MODE>mode);
+  emit_insn (gen_aarch64_sve_splice (<MODE>mode, dest, operands[1],
+				     operands[2], operands[2]));
+  rtx sel = gen_rtx_PARALLEL (VOIDmode, gen_rtvec (1, const0_rtx));
+  emit_insn (gen_rtx_SET (operands[0],
+			  gen_rtx_VEC_SELECT (<VEL>mode, dest, sel)));
+  DONE;
+})
 
 ;; Permutes that take half the elements from one vector and half the
 ;; elements from the other.
@@ -11748,6 +11866,52 @@
   [(set_attr "sve_type" "sve_pred_cnt_ctrl")]
 )
 
+;; Vectorizer implementations for take_*_active and cond_take_*_active.
+;; For example: brka p0.b, ptrue/z, p1.b.
+(define_expand "take_<brk_name>_active_<mode>"
+  [(set (match_operand:PRED_ALL 0 "register_operand")
+	(unspec:PRED_ALL
+	  [(match_operand:PRED_ALL 1 "register_operand")]
+	  SVE_BRK_UNARY))]
+  "TARGET_SVE"
+{
+  rtx dest = gen_reg_rtx (VNx16BImode);
+  rtx mask = force_reg (VNx16BImode, aarch64_ptrue_all (<data_bytes>));
+  rtx pred = force_lowpart_subreg (VNx16BImode, operands[1], <MODE>mode);
+  emit_insn (gen_aarch64_brk<brk_op> (dest, mask, pred,
+				      CONST0_RTX (VNx16BImode)));
+  emit_move_insn (operands[0],
+		  force_lowpart_subreg (<MODE>mode, dest, VNx16BImode));
+  DONE;
+})
+
+;; For example: brkb p0.b, p1/m, p2.b.
+(define_expand "cond_take_<brk_name>_active_<mode>"
+  [(set (match_operand:PRED_ALL 0 "register_operand")
+	(unspec:PRED_ALL
+	  [(match_operand:PRED_ALL 1 "register_operand")
+	   (match_operand:PRED_ALL 2 "register_operand")
+	   (match_operand:PRED_ALL 3 "aarch64_simd_reg_or_zero")]
+	  SVE_BRK_UNARY))]
+  "TARGET_SVE"
+{
+  rtx dest = gen_reg_rtx (VNx16BImode);
+  rtx tmp1 = force_lowpart_subreg (VNx16BImode, operands[1], <MODE>mode);
+  rtx tmp2 = force_lowpart_subreg (VNx16BImode, operands[2], <MODE>mode);
+  rtx tmp3 = force_lowpart_subreg (VNx16BImode, operands[3], <MODE>mode);
+  if (<MODE>mode != VNx16BImode)
+    {
+      /* BRK operates bytewise.  Ignore bits between predicate elements.  */
+      rtx mask = force_reg (VNx16BImode, aarch64_ptrue_all (<data_bytes>));
+      emit_insn (gen_andvnx16bi3 (dest, tmp1, mask));
+      tmp1 = dest;
+    }
+  emit_insn (gen_aarch64_brk<brk_op> (dest, tmp1, tmp2, tmp3));
+  emit_move_insn (operands[0],
+		  force_lowpart_subreg (<MODE>mode, dest, VNx16BImode));
+  DONE;
+})
+
 ;; Same, but also producing a flags result.
 (define_insn "*aarch64_brk<brk_op>_cc"
   [(set (reg:CC_NZC CC_REGNUM)
@@ -12445,6 +12609,39 @@
   "cntp\t%x0, %1, %3.<Vetype>"
   [(set_attr "sve_type" "sve_pred_cnt_scalar")]
 )
+
+
+;; Vectorizer implementation of CNTP including special support for partial
+;; vectors which need to not double count.
+;; For example: cntp x0, ptrue, p1.d.
+(define_expand "count_active_<mode>"
+  [(set (match_operand:DI 0 "register_operand" "=r")
+	(zero_extend:DI
+	  (unspec:SI [(match_operand:PRED_ALL 1 "register_operand")]
+		     UNSPEC_CNTP)))]
+  "TARGET_SVE"
+{
+  rtx ptrue = aarch64_ptrue_reg (<MODE>mode);
+  rtx gp_flag = gen_int_mode (SVE_KNOWN_PTRUE, SImode);
+  emit_insn (gen_aarch64_pred_cntp (<MODE>mode, operands[0], ptrue,
+				    gp_flag, operands[1]));
+  DONE;
+})
+
+;; For example: cntp x0, p1, p2.d.
+(define_expand "cond_count_active_<mode>"
+  [(set (match_operand:DI 0 "register_operand" "=r")
+	(zero_extend:DI
+	  (unspec:SI [(match_operand:PRED_ALL 1 "register_operand" "Upl")
+		      (match_operand:PRED_ALL 2 "register_operand" "Upa")]
+		     UNSPEC_CNTP)))]
+  "TARGET_SVE"
+{
+  rtx gp_flag = gen_int_mode (SVE_MAYBE_NOT_PTRUE, SImode);
+  emit_insn (gen_aarch64_pred_cntp (<MODE>mode, operands[0], operands[1],
+				    gp_flag, operands[2]));
+  DONE;
+})
 
 ;; -------------------------------------------------------------------------
 ;; ---- [INT] Increment by the number of elements in a predicate (scalar)

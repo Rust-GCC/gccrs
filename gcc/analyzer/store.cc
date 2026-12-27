@@ -1369,16 +1369,16 @@ store::set_bits (const symbolic::memory_range &mem_range,
 }
 
 void
-store::set_bit_contents_raw (const region &base_reg,
+store::set_bit_contents_raw (const cluster_region &cluster_reg,
 			     const symbolic::bit_contents &bc,
 			     const region_model &model)
 {
   logger *logger = model.get_manager ()->get_logger ();
   LOG_SCOPE (logger);
 
-  if (base_reg.tracked_p ())
+  if (cluster_reg.tracked_p ())
     {
-      auto *cluster = get_or_create_cluster (&base_reg,
+      auto *cluster = get_or_create_cluster (&cluster_reg,
 					     model.get_baseline_state ());
       cluster->set_bit_contents (bc);
     }
@@ -1816,52 +1816,42 @@ store::purge_state_involving (const symbolic::node &node)
     purge_cluster_region (*iter);
 }
 
-/* Get the cluster for BASE_REG, or nullptr (const version).  */
+/* Get the cluster for CLUSTER_REG, or nullptr (const version).  */
 
 const binding_cluster *
-store::get_cluster (const region *base_reg) const
+store::get_cluster (const cluster_region &cluster_reg) const
 {
-  gcc_assert (base_reg);
-  auto *cluster_reg = base_reg->get_cluster_region ();
-  gcc_assert (cluster_reg == base_reg);
-
   if (binding_cluster **slot
-	= const_cast <cluster_map_t &> (m_cluster_map).get (cluster_reg))
+	= const_cast <cluster_map_t &> (m_cluster_map).get (&cluster_reg))
     return *slot;
   else
     return nullptr;
 }
 
-/* Get the cluster for BASE_REG, or nullptr (non-const version).  */
+/* Get the cluster for CLUSTER_REG, or nullptr (non-const version).  */
 
 binding_cluster *
-store::get_cluster (const region *base_reg)
+store::get_cluster (const cluster_region &cluster_reg)
 {
-  gcc_assert (base_reg);
-  auto *cluster_reg = base_reg->get_cluster_region ();
-  gcc_assert (cluster_reg == base_reg);
-
-  if (binding_cluster **slot = m_cluster_map.get (cluster_reg))
+  if (binding_cluster **slot = m_cluster_map.get (&cluster_reg))
     return *slot;
   else
     return nullptr;
 }
 
-/* Get the cluster for BASE_REG, creating it if doesn't already exist.  */
+/* Get the cluster for CLUSTER_REG, creating it if doesn't already exist.  */
 
 binding_cluster *
-store::get_or_create_cluster (const region *base_reg,
+store::get_or_create_cluster (const cluster_region *cluster_reg,
 			      baseline_state bs)
 {
-  gcc_assert (base_reg);
-  auto *cluster_reg = base_reg->get_cluster_region ();
-  gcc_assert (cluster_reg == base_reg);
+  gcc_assert (cluster_reg);
 
   /* We shouldn't create clusters for dereferencing an UNKNOWN ptr.  */
-  gcc_assert (!base_reg->symbolic_for_unknown_ptr_p ());
+  gcc_assert (!cluster_reg->symbolic_for_unknown_ptr_p ());
 
   /* We shouldn't create clusters for base regions that aren't trackable.  */
-  gcc_assert (base_reg->tracked_p ());
+  gcc_assert (cluster_reg->tracked_p ());
 
   if (binding_cluster **slot = m_cluster_map.get (cluster_reg))
     return *slot;
@@ -1874,7 +1864,7 @@ store::get_or_create_cluster (const region *base_reg,
   return cluster;
 }
 
-/* Remove any cluster for BASE_REG, for use by
+/* Remove any cluster for CLUSTER_REG, for use by
    region_model::unbind_region_and_descendents
    when popping stack frames and handling deleted heap regions.  */
 
@@ -1901,39 +1891,28 @@ store::can_merge_p (const store *store_a, const store *store_b,
     out_store->m_called_unknown_fn = true;
 
   /* Get the union of all base regions for STORE_A and STORE_B.  */
-  hash_set<const region *> base_regions;
+  symbolic::node_set<cluster_region> cluster_regions;
   for (cluster_map_t::iterator iter_a = store_a->m_cluster_map.begin ();
        iter_a != store_a->m_cluster_map.end (); ++iter_a)
     {
-      const cluster_region *base_reg_a = (*iter_a).first;
-      base_regions.add (base_reg_a);
+      const cluster_region *cluster_reg_a = (*iter_a).first;
+      cluster_regions.add (cluster_reg_a);
     }
   for (cluster_map_t::iterator iter_b = store_b->m_cluster_map.begin ();
        iter_b != store_b->m_cluster_map.end (); ++iter_b)
     {
-      const cluster_region *base_reg_b = (*iter_b).first;
-      base_regions.add (base_reg_b);
+      const cluster_region *cluster_reg_b = (*iter_b).first;
+      cluster_regions.add (cluster_reg_b);
     }
 
-  /* Sort the base regions before considering them.  This ought not to
-     affect the results, but can affect which types UNKNOWN_REGIONs are
-     created for in a run; sorting them thus avoids minor differences
-     in logfiles.  */
-  auto_vec<const region *> vec_base_regions (base_regions.elements ());
-  for (hash_set<const region *>::iterator iter = base_regions.begin ();
-       iter != base_regions.end (); ++iter)
-    vec_base_regions.quick_push (*iter);
-  vec_base_regions.qsort (region::cmp_ptr_ptr);
-  unsigned i;
-  const region *base_reg;
-  FOR_EACH_VEC_ELT (vec_base_regions, i, base_reg)
+  for (auto cluster_reg : cluster_regions)
     {
-      const binding_cluster *cluster_a = store_a->get_cluster (base_reg);
-      const binding_cluster *cluster_b = store_b->get_cluster (base_reg);
+      const binding_cluster *cluster_a = store_a->get_cluster (*cluster_reg);
+      const binding_cluster *cluster_b = store_b->get_cluster (*cluster_reg);
       /* At least one of cluster_a and cluster_b must be non-NULL.  */
       binding_cluster *out_cluster
 	= out_store->get_or_create_cluster
-	    (base_reg,
+	    (cluster_reg,
 	     merger->m_model_a->get_baseline_state ());
       if (!binding_cluster::can_merge_p (cluster_a, cluster_b,
 					 out_cluster, out_store, merger))
@@ -1942,24 +1921,23 @@ store::can_merge_p (const store *store_a, const store *store_b,
   return true;
 }
 
-/* Mark the cluster for BASE_REG as having escaped.
+/* Mark the cluster for CLUSTER_REG as having escaped.
    For use when handling an unrecognized function call, and
    for params to "top-level" calls.
    Further unknown function calls could touch it, even if the cluster
    isn't reachable from args of those calls.  */
 
 void
-store::mark_as_escaped (const region *base_reg,
+store::mark_as_escaped (const cluster_region *cluster_reg,
 			baseline_state bs)
 {
-  gcc_assert (base_reg);
-  gcc_assert (base_reg->get_cluster_region () == base_reg);
+  gcc_assert (cluster_reg);
 
-  if (base_reg->symbolic_for_unknown_ptr_p ()
-      || !base_reg->tracked_p ())
+  if (cluster_reg->symbolic_for_unknown_ptr_p ()
+      || !cluster_reg->tracked_p ())
     return;
 
-  binding_cluster *cluster = get_or_create_cluster (base_reg, bs);
+  binding_cluster *cluster = get_or_create_cluster (cluster_reg, bs);
   cluster->mark_as_escaped ();
 }
 
@@ -1977,22 +1955,20 @@ store::on_unknown_fncall (const gcall &call,
     (*iter).second->on_unknown_fncall (call, p);
 }
 
-/* Mark all of BASE_REG as having conjured contents.  */
+/* Mark all of CLUSTER_REG as having conjured contents.  */
 
 void
-store::mark_region_as_conjured (const region &base_reg,
+store::mark_region_as_conjured (const cluster_region &cluster_reg,
 				baseline_state bs,
 				const gimple &stmt,
 				const conjured_purge &p)
 {
-  gcc_assert (base_reg.get_cluster_region () == &base_reg);
-
   // TODO: what if symbolic?
 
-  if (!base_reg.tracked_p ())
+  if (!cluster_reg.tracked_p ())
     return;
 
-  binding_cluster *cluster = get_or_create_cluster (&base_reg, bs);
+  binding_cluster *cluster = get_or_create_cluster (&cluster_reg, bs);
   cluster->mark_region_as_conjured (stmt, p);
 }
 
@@ -2159,8 +2135,9 @@ store::replay_call_summary_cluster (call_summary_replay &r,
 {
   const call_details &cd = r.get_call_details ();
   region_model_manager *reg_mgr = r.get_manager ();
+  gcc_assert (summary_base_reg);
   const binding_cluster *summary_cluster
-    = summary.get_cluster (summary_base_reg);
+    = summary.get_cluster (*summary_base_reg);
 
   auto &bit_contents_mgr
     = reg_mgr->get_node_manager ().get_bit_contents_manager ();
@@ -2170,7 +2147,8 @@ store::replay_call_summary_cluster (call_summary_replay &r,
     if (const region *caller_reg
 	= r.convert_region_from_summary (summary_base_reg))
       {
-	const region *caller_cluster_reg = caller_reg->get_cluster_region ();
+	const cluster_region *caller_cluster_reg
+	  = caller_reg->get_cluster_region ();
 	if (caller_cluster_reg->tracked_p ()
 	    && !caller_cluster_reg->symbolic_for_unknown_ptr_p ())
 	  {
@@ -2303,7 +2281,8 @@ store::replay_call_summary_bit_contents (call_summary_replay &r,
 
     case symbolic::bit_contents::kind::untracked:
       {
-	const region *cluster_reg = caller_dest_reg.get_cluster_region ();
+	const cluster_region *cluster_reg
+	  = caller_dest_reg.get_cluster_region ();
 	if (cluster_reg->tracked_p ())
 	  {
 	    binding_cluster *caller_cluster

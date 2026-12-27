@@ -8942,6 +8942,24 @@ gfc_conv_procedure_call (gfc_se * se, gfc_symbol * sym,
 	    }
 	}
 
+      /* Retain string length of Hollerith actual argument only for character dummy.  */
+      if (e && e->ts.type == BT_HOLLERITH)
+	{
+	  gfc_symbol *dsym = fsym;
+	  gfc_dummy_arg *dummy = arg->associated_dummy;
+
+	  /* Use associated dummy as fallback for formal
+	     argument if there is no explicit interface.  */
+	  if (dsym == NULL
+	      && dummy
+	      && dummy->intrinsicness == GFC_NON_INTRINSIC_DUMMY_ARG
+	      && dummy->u.non_intrinsic->sym)
+	    dsym = dummy->u.non_intrinsic->sym;
+
+	  if (dsym && dsym->ts.type != BT_CHARACTER)
+	    parmse.string_length = NULL_TREE;
+	}
+
       /* Character strings are passed as two parameters, a length and a
 	 pointer - except for Bind(c) and c_ptrs which only pass the pointer.
 	 An unlimited polymorphic formal argument likewise does not
@@ -9152,7 +9170,12 @@ gfc_conv_procedure_call (gfc_se * se, gfc_symbol * sym,
 	  if (expr->value.function.isym)
 	    ts.deferred = false;
 	  if (ts.deferred)
-	    cl.backend_decl = gfc_create_var (gfc_charlen_type_node, "slen");
+	    {
+	      /* Set the length before the type of the result refers to it.  */
+	      cl.backend_decl = gfc_create_var (gfc_charlen_type_node, "slen");
+	      gfc_add_modify (&se->pre, cl.backend_decl,
+			      build_zero_cst (gfc_charlen_type_node));
+	    }
 	  else if (!sym->attr.dummy)
 	    cl.backend_decl = (*stringargs)[0];
 	  else
@@ -9386,7 +9409,6 @@ gfc_conv_procedure_call (gfc_se * se, gfc_symbol * sym,
 	  tmp = len;
 	  if (!VAR_P (tmp))
 	    tmp = gfc_evaluate_now (len, &se->pre);
-	  TREE_STATIC (tmp) = 1;
 	  gfc_add_modify (&se->pre, tmp,
 			  build_int_cst (TREE_TYPE (tmp), 0));
 	  tmp = gfc_build_addr_expr (NULL_TREE, tmp);
@@ -11546,7 +11568,7 @@ gfc_conv_expr_reference (gfc_se * se, gfc_expr * expr)
       return;
     }
 
-  if (expr->ts.type == BT_CHARACTER)
+  if (expr->ts.type == BT_CHARACTER || expr->ts.type == BT_HOLLERITH)
     {
       gfc_conv_expr (se, expr);
       gfc_conv_string_parameter (se);

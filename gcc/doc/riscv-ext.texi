@@ -511,8 +511,12 @@
 @tab Minimal half-precision floating-point in integer registers extension
 
 @item @samp{zvabd}
-@tab 0.7
+@tab 0.9
 @tab Vector absolute difference extension.
+
+@item @samp{sdext}
+@tab 1.0
+@tab External debug extension
 
 @item @samp{sdtrig}
 @tab 1.0
@@ -582,6 +586,14 @@
 @tab 1.0
 @tab Supervisor-mode pointer masking extension
 
+@item @samp{smpmpmt}
+@tab 1.0
+@tab PMP-based memory types
+
+@item @samp{smpmpdeleg}
+@tab 1.0
+@tab PMP delegation to supervisor mode
+
 @item @samp{smrnmi}
 @tab 1.0
 @tab Resumable non-maskable interrupts
@@ -593,6 +605,10 @@
 @item @samp{smdbltrp}
 @tab 1.0
 @tab Double trap extensions
+
+@item @samp{ss}
+@tab 1.11 1.12 1.13
+@tab Supervisor-level privileged architecture, defaults to version 1.13
 
 @item @samp{ssaia}
 @tab 1.0
@@ -629,6 +645,14 @@
 @item @samp{sspm}
 @tab 1.0
 @tab Supervisor-mode pointer masking extension
+
+@item @samp{sspmp}
+@tab 1.0
+@tab Supervisor-mode physical memory protection
+
+@item @samp{sspmpen}
+@tab 1.0
+@tab SPMP context switching
 
 @item @samp{ssqosid}
 @tab 1.0
@@ -833,5 +857,9 @@
 @item @samp{xxtvarith}
 @tab 1.0
 @tab XuanTie vector arith turbo extension
+
+@item @samp{xxtvcoder}
+@tab 1.0
+@tab XuanTie vector coder turbo extension
 
 @end multitable

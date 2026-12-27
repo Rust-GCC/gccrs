@@ -108,34 +108,6 @@ xrealloc(void *p, size_t new_size)
   return retval;
   }
 
-static char *
-mconvert_to_c_string(cbl_encoding_t from,
-                     cbl_encoding_t to,
-               const void          *str,
-                     size_t         length,
-                     size_t        *outlength = nullptr)
-  {
-  size_t nbytes;
-  char *converted = __gg__miconverter(from,
-                                      to,
-                                      str,
-                                      length,
-                                      &nbytes);
-  massert(converted);
-
-  char *retval = static_cast<char *>(malloc(nbytes + 1));
-  massert(retval);
-  memcpy(retval, converted, nbytes);
-  retval[nbytes] = '\0';
-  free(converted);
-
-  if( outlength )
-    {
-    *outlength = nbytes;
-    }
-  return retval;
-  }
-
 static void
 ensure_char_capacity(char *&buffer, size_t &capacity, size_t required)
   {
@@ -167,13 +139,12 @@ static bool
 is_zulu_format(PCHAR left, PCHAR &right, charmap_t *charmap)
   {
   cbl_char_t char_Z = charmap->mapped_character(ascii_Z);
-  cbl_char_t char_z = charmap->mapped_character(ascii_z);
   int stride = charmap->stride();
   bool retval = false;
   if( right - left >= stride)
     {
     cbl_char_t last_character = charmap->getch(right-stride, size_t(0));
-    if( last_character == char_Z || last_character == char_z )
+    if( last_character == char_Z )
       {
       retval = true;
       }
@@ -853,7 +824,7 @@ convert_to_zulu(cobol_tm &ctm)
   }
 
 static
-void
+bool
 ftime_replace(char *dest,
               char const * const dest_end,
               char const *       source,
@@ -893,6 +864,25 @@ ftime_replace(char *dest,
   cbl_char_t source_plus = charmap->mapped_character(ascii_plus);
   cbl_char_t source_D    = charmap->mapped_character(ascii_D   );
   cbl_char_t source_M    = charmap->mapped_character(ascii_M   );
+
+  /* We need to know if the format is basic common time.  We determine that
+     by looking for a decimal point that is flanked by mss.s
+     characters.  */
+
+  bool basic_common_time = false;
+  const char *plooker = source + stride;
+  while( plooker < source_end )
+    {
+    if(    charmap->getch(plooker, size_t(0))        == decimal_point
+        && charmap->getch(plooker-3*stride, size_t(0)) == source_m
+        && charmap->getch(plooker-stride, size_t(0)) == source_s
+        && charmap->getch(plooker+stride, size_t(0)) == source_s )
+      {
+      basic_common_time = true;
+      break;
+      }
+    plooker += stride;
+    }
 
   while( source < source_end && dest < dest_end )
     {
@@ -975,8 +965,17 @@ ftime_replace(char *dest,
     else if( fchar == decimal_point )
       {
       saw_decimal_point = true;
-      ncount = 1;
-      src = source;
+      if( basic_common_time )
+        {
+        // With basic common time, we don't output a decimal point.
+        source += stride;
+        continue;
+        }
+      else
+        {
+        ncount = 1;
+        src = source;
+        }
       }
     else if( fchar == source_s )
       {
@@ -1027,6 +1026,7 @@ ftime_replace(char *dest,
         }
       }
     }
+  return basic_common_time;
   }
 
 //
@@ -1332,16 +1332,33 @@ __gg__combined_datetime(cblc_field_t *dest,
                         size_t arg2_offset,
                         size_t arg2_size)
   {
+  // FUNCTION COMBINED-DATETIME
+
+  /* The specified computation is val1 + val2/100,000.  So, when val2 has
+     no decimal places, we multiply val1 by 100,000, add in val2, and specify
+     five rdigits.
+
+     When val2 does have additional rdigits, that gets added to five to get
+     the final rdigits value.  */
+
   __int128 val1 = (int)(__gg__int128_from_qualified_field(arg1,
                                                           arg1_offset,
                                                           arg1_size));
   __int128 val2 = (int)(__gg__int128_from_qualified_field(arg2,
                                                           arg2_offset,
                                                           arg2_size));
-  __int128 value = val1 * 1000000 + val2;
+  int rdigits = get_scaled_rdigits(arg2);
+  if( arg2->rdigits < 0 )
+    {
+    val2 *= __gg__power_of_ten(-arg2->rdigits);
+    }
+
+  rdigits += 5;
+
+  __int128 value = val1 * __gg__power_of_ten(rdigits) + val2;
   __gg__int128_to_field(dest,
                         value,
-                        6,
+                        rdigits,
                         truncation_e,
                         NULL);
   }
@@ -1652,7 +1669,6 @@ __gg__formatted_current_date( cblc_field_t *dest, // Destination string
 
   cbl_char_t dest_space = charmap_to->mapped_character(ascii_space);
   cbl_char_t format_Z   = charmap_from->mapped_character(ascii_Z);
-  cbl_char_t format_z   = charmap_from->mapped_character(ascii_z);
 
   // Establish the formatting string:
   const char *format     = as_chars(input->data + input_offset);
@@ -1670,7 +1686,7 @@ __gg__formatted_current_date( cblc_field_t *dest, // Destination string
   while( p < format_end )
     {
     cbl_char_t ch = charmap_from->getch(p, size_t(0));
-    if( ch == format_Z || ch == format_z)
+    if( ch == format_Z )
       {
       is_zulu = true;
       break;
@@ -1705,7 +1721,10 @@ __gg__formatted_current_date( cblc_field_t *dest, // Destination string
 
   char achftime[256];
   get_all_time(dest, achftime, ctm);
-  ftime_replace(d, dend, format, format_end, charmap_from, achftime);
+  if( ftime_replace(d, dend, format, format_end, charmap_from, achftime) )
+    {
+    __gg__adjust_dest_size(dest, format_end-format - charmap_from->stride());
+    }
   return;
   }
 
@@ -1749,11 +1768,14 @@ __gg__formatted_date(cblc_field_t *dest, // Destination string
   get_all_time(dest, achftime, ctm);
   if( __gg__exception_code )
     {
-     charmap_to->memset(d, dest_space, dend-d);
+    charmap_to->memset(d, dest_space, dend-d);
     }
   else
     {
-    ftime_replace(d, dend, format, format_end, charmap_from, achftime);
+    if( ftime_replace(d, dend, format, format_end, charmap_from, achftime) )
+      {
+      __gg__adjust_dest_size(dest, format_end-format - charmap_from->stride());
+      }
     }
   }
 
@@ -1816,7 +1838,10 @@ __gg__formatted_datetime( cblc_field_t *dest, // Destination string
     }
   else
     {
-    ftime_replace(d, dend, format, format_end, charmap_from, achftime);
+    if( ftime_replace(d, dend, format, format_end, charmap_from, achftime) )
+      {
+      __gg__adjust_dest_size(dest, format_end-format - charmap_from->stride());
+      }
     }
   }
 
@@ -1858,7 +1883,6 @@ __gg__formatted_time( cblc_field_t *dest,// Destination string
   const char *dend = d + dest->capacity;
   charmap_to->memset(d, dest_space, dest->capacity);
 
-
   struct cobol_tm ctm = {};
   populate_ctm_from_time( ctm,
                           par2,
@@ -1882,7 +1906,14 @@ __gg__formatted_time( cblc_field_t *dest,// Destination string
   else
     {
     __gg__adjust_dest_size(dest, format_end-format);
-    ftime_replace(d, dend, format, format_end, charmap_from, achftime);
+    bool trim = ftime_replace(d, dend,
+                              format, format_end,
+                              charmap_from,
+                              achftime);
+    if( trim )
+      {
+      __gg__adjust_dest_size(dest, format_end-format - charmap_from->stride());
+      }
     }
   }
 
@@ -2891,13 +2922,14 @@ numval_c( cblc_field_t *dest,
           size_t        src_size,
     const cblc_field_t *crcy,
           size_t        crcy_offset,
-          size_t        crcy_size
+          size_t        crcy_size,
+          int           anycase
           )
   {
   size_t errcode = 0;
 
   size_t nbytes;
-  char *pstart = mconvert_to_c_string(src->encoding,
+  char *pstart = __gg__miconverter(src->encoding,
                                       DEFAULT_SOURCE_ENCODING,
                                       src->data + src_offset,
                                       src_size,
@@ -2906,9 +2938,9 @@ numval_c( cblc_field_t *dest,
   char *p      = pstart;
 
   GCOB_FP128 retval = 0;
-  int sign = 0;
+  int sign = 1;
   int rdigits = 0;
-  int rdigit_bump = 0;
+  int digit_count = 0;
   unsigned char decimal_point = __gg__decimal_point;
   unsigned char decimal_separator = __gg__decimal_separator;
 
@@ -2918,7 +2950,7 @@ numval_c( cblc_field_t *dest,
   const char *currency_end;
   if( crcy )
     {
-    currency_in_ascii = mconvert_to_c_string(crcy->encoding,
+    currency_in_ascii = __gg__miconverter(crcy->encoding,
                                              DEFAULT_SOURCE_ENCODING,
                                              crcy->data + crcy_offset,
                                              crcy_size,
@@ -2930,6 +2962,19 @@ numval_c( cblc_field_t *dest,
     currency_in_ascii = strdup(__gg__get_default_currency_string());
     massert(currency_in_ascii);
     }
+  if( anycase )
+    {
+    for(size_t i=0; i<strlen(pstart); i++)
+      {
+      pstart[i] = tolower(pstart[i]);
+      }
+
+    for(size_t i=0; i<strlen(currency_in_ascii); i++)
+      {
+      currency_in_ascii[i] = tolower(currency_in_ascii[i]);
+      }
+    }
+
   currency_start = currency_in_ascii;
   currency_end   = currency_start + strlen(currency_start);
 
@@ -2945,251 +2990,473 @@ numval_c( cblc_field_t *dest,
     currency_end -= 1;
     }
 
+  /* The numval-c recognizes two different forms of a valid value.  Type 1 has
+     the sign, if any, before the digits.  Type 2 has the sign after the
+     digits.  */
+
+  bool is_type_2 = false; ;
+
+  // Find the first digit.
+  size_t ndigit = strlen(pstart);
+  for(size_t i=0; i<strlen(pstart); i++)
+    {
+    if( pstart[i] >= ascii_0 && pstart[i] <= ascii_9 )
+      {
+      ndigit = i;
+      break;
+      }
+    }
+  if( ndigit < strlen(pstart) )
+    {
+    /* We have found a digit.  If there is a sign before the digit, then this
+       is a type 1 string.  */
+    const char *pplus  = strstr(pstart, "+");
+    const char *pminus = strstr(pstart, "-");
+    bool type1 =    (pplus  && size_t(pplus - pstart ) < ndigit)
+                 || (pminus && size_t(pminus - pstart) < ndigit) ;
+
+    if( !type1 )
+      {
+      // Look past the digit for a plus, minus, CR, or DB.
+      if( strstr(pstart+ndigit, "-") )
+        {
+        is_type_2 = true;
+        }
+      if( !is_type_2 && strstr(pstart+ndigit, "+") )
+        {
+        is_type_2 = true;
+        }
+      if( !is_type_2 && strstr(pstart+ndigit, "CR") )
+        {
+        is_type_2 = true;
+        }
+      if( !is_type_2 && strstr(pstart+ndigit, "cR") )
+        {
+        is_type_2 = true;
+        }
+      if( !is_type_2 && strstr(pstart+ndigit, "Cr") )
+        {
+        is_type_2 = true;
+        }
+      if( !is_type_2 && strstr(pstart+ndigit, "cr") )
+        {
+        is_type_2 = true;
+        }
+      if( !is_type_2 && strstr(pstart+ndigit, "DB") )
+        {
+        is_type_2 = true;
+        }
+      if( !is_type_2 && strstr(pstart+ndigit, "dB") )
+        {
+        is_type_2 = true;
+        }
+      if( !is_type_2 && strstr(pstart+ndigit, "Db") )
+        {
+        is_type_2 = true;
+        }
+      if( !is_type_2 && strstr(pstart+ndigit, "db") )
+        {
+        is_type_2 = true;
+        }
+      }
+    }
+
   // We will do this as a state machine:
 
   enum
     {
-    first_space,
-    first_sign,
-    second_space,
-    currency,
-    before_digits,
-    digits,
-    after_digits,
-    second_sign,
-    final_space,
-    } state = first_space;
+    SPACE1,
+    SPACE2,
+    CURRENCY,
+    SPACE3,
+    DIGITSL,
+    DIGITSR,
+    SPACE4,
+    SPACE5,
+    } state = SPACE1;
+
+  bool next_must_be_digit = false;
 
   while( p < pend )
     {
     unsigned char ch = *p++;
+
+    if( next_must_be_digit )
+      {
+      if( ch<ascii_0 || ch>ascii_9 )
+        {
+        errcode = p - pstart;
+        p = pend;
+        }
+      }
+    next_must_be_digit = false;
+
     switch( state )
       {
-      case first_space   :
-        // Eat up spaces, if any, and then dispatch on the first non-space:
-        if( ch != ascii_space )
+      case SPACE1 :
+        /* We are expecting spaces.  Valid terminating characters are plus,
+           minus, currency, decimal point, and digit.  */
+        if( ch == ascii_space )
           {
-          // ch can now be a plus, a minus, a digit, or the first character
-          // of the currency string
-          if(   ch == ascii_plus
-             || ch == ascii_minus )
+          // We just continue to eat spaces;
+          }
+        else if( ch == ascii_plus )
+          {
+          // Jump to the spaces after the first sign
+          state = SPACE2;
+          }
+        else if( ch == ascii_minus )
+          {
+          // Set the negative flag
+          sign = -1;
+          // Jump to the spaces after the first sign
+          state = SPACE2;
+          }
+        else if( ch == *pcurrency )
+          {
+          // This is the first character of the currency string
+          pcurrency += 1;
+          state = CURRENCY;
+          }
+        else if( ch >= ascii_0 && ch <= ascii_9 )
+          {
+          digit_count += 1;
+          retval *= 10;
+          retval += ch & 0x0F;
+          state = DIGITSL;
+          }
+        else if( ch == decimal_point )
+          {
+          state = DIGITSR;
+          }
+        else
+          {
+          // We have a bad character.  Set the errcode to be the position of
+          // the bad character, and adjust p to break out of the loop.
+          // Set the state so that the default error processing is suppressed
+          errcode = p - pstart;
+          p = pend;
+          }
+        break;
+
+      case SPACE2 :
+        /* Eat up spaces, if any.  Valid terminating characters are currency,
+           digits, or a decimal point.  */
+        if( ch == ascii_space )
+          {
+          // We just continue to eat spaces;
+          }
+        else if( ch == *pcurrency )
+          {
+          // This is the first character of the currency string
+          pcurrency += 1;
+          state = CURRENCY;
+          }
+        else if( ch >= ascii_0 && ch <= ascii_9 )
+          {
+          digit_count += 1;
+          retval *= 10;
+          retval += ch & 0x0F;
+          state = DIGITSL;
+          }
+        else if( ch == decimal_point )
+          {
+          state = DIGITSR;
+          }
+        else
+          {
+          // We have a bad character.  Set the errcode to be the position of
+          // the bad character, and adjust p to break out of the loop.
+          // Set the state so that the default error processing is suppressed
+          errcode = p - pstart;
+          p = pend;
+          }
+        break;
+
+      case CURRENCY     :
+        // At this point, the only valid character is the next character
+        // in the currency string, if there is one.
+        if( pcurrency >= currency_end )
+          {
+          // Hey! Look at us! We got through the whole currency string.
+          // Back up one character, so that we read it again.
+          p -= 1;
+          state = SPACE3;
+          }
+        else if( ch == *pcurrency++ )
+          {
+          // We are still marching through the currency.
+          }
+        else
+          {
+          // We have a bad character:
+          pcurrency += 1;
+          errcode = p - pstart;
+          p = pend;
+          }
+        break;
+
+      case SPACE3 :
+        /* We will eat spaces.  The valid terminating characters are digits
+           and the decimal point.  */
+        if( ch == ascii_space )
+          {
+          // We eat spaces;
+          }
+        else if( ch >= ascii_0 && ch <= ascii_9 )
+          {
+          digit_count += 1;
+          retval *= 10;
+          retval += ch & 0x0F;
+          state = DIGITSL;
+          }
+        else if( ch == decimal_point )
+          {
+          state = DIGITSR;
+          }
+        else
+          {
+          // We have a bad character.  Set the errcode to be the position of
+          // the bad character, and adjust p to break out of the loop.
+          // Set the state so that the default error processing is suppressed
+          errcode = p - pstart;
+          p = pend;
+          }
+        break;
+
+      case DIGITSL     :
+        /* These are digits to the left of a decimal point.  Decimal separators
+           are skipped.  Valid terminators are spaces, a decimal point, and in
+           the case of TYPE2, the valid sign indicators.  */
+        if( ch == decimal_separator )
+          {
+          /* The characters immediately to the left of a comma must be a
+             digit.  */
+          if( *(p-2) < ascii_0 || *(p-2) > ascii_9 )
             {
-            state = first_sign;
-            // Decrement to pointer in order to pick up the character again
-            p -= 1;
+            /* The comma has something other than a digit in front of it.  (It
+               has to be another comma, which isn't legal.)  */
+            errcode = p - pstart;
+            p = pend;
             }
-          else if( ch == *pcurrency )
+          next_must_be_digit = true;
+          // Commas are ignored.
+          }
+       else if( ch == ascii_space )
+          {
+          state = is_type_2 ? SPACE4 : SPACE5;
+          }
+       else if ( ch >= ascii_0 && ch <= ascii_9 )
+          {
+          // We have a digit.
+          digit_count += 1;
+          retval *= 10;
+          retval += ch & 0x0F;
+          }
+        else if( ch == decimal_point )
+          {
+          /* The character immediately to the left of a decimal point can't be
+             a decimal separator.  */
+          if( *(p-2) == decimal_separator )
             {
-            state = currency;
-            p -= 1;
+            errcode = p - pstart;
+            p = pend;
             }
-          else if(  (ch >= ascii_0 && ch <= ascii_9)
-                    || ch == decimal_point )
+
+          state = DIGITSR;
+          }
+        else if( is_type_2 )
+          {
+          /* Because this is a type_2 string, we know the digits can be ended
+             by a trailing sign.  */
+          if( ch == ascii_plus )
             {
-            state = digits;
-            p -= 1;
+            state = SPACE5;
+            }
+          else if( ch == ascii_minus )
+            {
+            sign = -1;
+            state = SPACE5;
+            }
+          else if( tolower(ch) == ascii_d && tolower(*p) == ascii_b )
+            {
+            p += 1;
+            sign = -1;
+            state = SPACE5;
+            }
+          else if( tolower(ch) == ascii_c && tolower(*p) == ascii_r )
+            {
+            p += 1;
+            sign = -1;
+            state = SPACE5;
             }
           else
             {
             // We have a bad character.  Set the errcode to be the position of
             // the bad character, and adjust p to break out of the loop.
             // Set the state so that the default error processing is suppressed
-            state = final_space;
             errcode = p - pstart;
             p = pend;
             }
           }
-        break;
-
-      case first_sign    :
-        // We know the character is a plus or a minus:
-        if( ch == ascii_plus )
-          {
-          sign = 1;
-          state = second_space;
-          }
         else
           {
-          sign = -1;
-          state = second_space;
-          }
-        break;
-
-      case second_space :
-        // Eat up spaces, if any.  This segment has to end with a currency or
-        // a digit:
-        if( ch != ascii_space )
-          {
-          if( ch == *pcurrency )
-            {
-            state = currency;
-            p -= 1;
-            }
-          else if(  (ch >= ascii_0 && ch <= ascii_9)
-                    || ch == decimal_point )
-            {
-            state = digits;
-            p -= 1;
-            }
-          else
-            {
-            // We have a bad character.  Set the errcode to be the position of
-            // the bad character, and adjust p to break out of the loop.
-            state = final_space;
-            errcode = p - pstart;
-            p = pend;
-            }
-          }
-        break;
-
-      case currency     :
-        // At this point, the only valid character is the next character
-        // in the currency string:
-        if( pcurrency >= currency_end )
-          {
-          // Hey! Look at us! We got through the whole currency string.
-          state = before_digits;
-          p -= 1;
-          }
-        else if( ch == *pcurrency++)
-          {
-          // We are still marching through the currency
-          }
-        else
-          {
-          // We have a bad character:
+          // We have a bad character.  Set the errcode to be the position of
+          // the bad character, and adjust p to break out of the loop.
+          // Set the state so that the default error processing is suppressed
           errcode = p - pstart;
-          state = final_space;
           p = pend;
           }
         break;
 
-      case before_digits :
-        // Eat up spaces, if any.  This segment has to end with a digit
-        if( ch != ascii_space )
+      case DIGITSR     :
+        /* These are digits to the right of a decimal point.  Valid terminators
+           are spaces, and in the case of TYPE2, the valid sign indicators.  */
+       if( ch == ascii_space )
           {
-          if(  (ch >= ascii_0 && ch <= ascii_9)
-               || ch == decimal_point )
-            {
-            state = digits;
-            p -= 1;
-            }
-          else
-            {
-            // We have a bad character.  Set the errcode to be the position of
-            // the bad character, and adjust p to break out of the loop.
-            state = final_space;
-            errcode = p - pstart;
-            p = pend;
-            }
+          state = is_type_2 ? SPACE4 : SPACE5;
           }
-        break;
-
-      case digits     :
-        // The only thing allowed here are digits, decimal points, and
-        // decimal separators
-        if( ch >= ascii_0 && ch <= ascii_9 )
+       else if ( ch >= ascii_0 && ch <= ascii_9 )
           {
           // We have a digit.
-          rdigits += rdigit_bump;
+          digit_count += 1;
+          rdigits += 1;
           retval *= 10;
           retval += ch & 0x0F;
           }
-        else if( ch == decimal_point && rdigit_bump)
+        else if( is_type_2 )
           {
-          // We have a second decimal_point, which is against the rules
-          errcode = p - pstart;
-          state = final_space;
-          p = pend;
-          }
-        else if( ch == decimal_separator )
-          {
-          // Commas are ignored
-          }
-        else if(  ch == decimal_point )
-          {
-          rdigit_bump = 1;
+          /* Because this is a type_2 string, we know the digits can be ended
+             by a trailing sign.  */
+          if( ch == ascii_plus )
+            {
+            state = SPACE5;
+            }
+          else if( ch == ascii_minus )
+            {
+            sign = -1;
+            state = SPACE5;
+            }
+          else if( tolower(ch) == ascii_d && tolower(*p) == ascii_b )
+            {
+            p += 1;
+            sign = -1;
+            state = SPACE5;
+            }
+          else if( tolower(ch) == ascii_c && tolower(*p) == ascii_r )
+            {
+            p += 1;
+            sign = -1;
+            state = SPACE5;
+            }
+          else
+            {
+            // We have a bad character.  Set the errcode to be the position of
+            // the bad character, and adjust p to break out of the loop.
+            // Set the state so that the default error processing is suppressed
+            errcode = p - pstart;
+            p = pend;
+            }
           }
         else
           {
-          // We have something that isn't a digit or decimal point or decimal
-          // separator:
-          state = after_digits;
-          p -= 1;
-          }
-        break;
-
-      case after_digits  :
-        // after digits, the only valid things are spaces, plus, minus, D, or C
-        if( ch != ascii_space )
-          {
-          if(       ch == ascii_plus
-                 || ch == ascii_minus
-                 || ch == ascii_D
-                 || ch == ascii_d
-                 || ch == ascii_C
-                 || ch == ascii_c )
-            {
-            state = second_sign;
-            p -= 1;
-            }
-          }
-        break;
-
-      case second_sign   :
-        if( sign )
-          {
-          // A second sign isn't allowed
+          // We have a bad character.  Set the errcode to be the position of
+          // the bad character, and adjust p to break out of the loop.
+          // Set the state so that the default error processing is suppressed
           errcode = p - pstart;
           p = pend;
           }
-        if( ch == ascii_plus )
-          {
-          sign = 1;
-          }
-        else if( ch == ascii_minus )
-          {
-          sign = -1;
-          }
-        else if(    (ch == ascii_D || ch == ascii_d)
-                    && p < pend
-                    && (*p == ascii_B || *p == ascii_b) )
-          {
-          sign = -1;
-          p += 1;
-          }
-        else if(    (ch == ascii_C || ch == ascii_c)
-                    && p < pend
-                    && (*p == ascii_R || *p == ascii_r) )
-          {
-          sign = -1;
-          p += 1;
-          }
-        state = final_space;
         break;
 
-      case final_space   :
-        // There should be only spaces until the end
-        if( ch == ascii_space )
+      case SPACE4  :
+        /* These are spaces after digits.  Valid terminators are, in the case
+           of TYPE2, the valid sign indicators.  */
+       if( ch == ascii_space )
           {
-          continue;
+          // Just eat spaces.
           }
-        // We have a non-space where there should be only space
-        state = final_space;
-        errcode = p - pstart;
-        p = pend;
+        else if( is_type_2 )
+          {
+          /* Because this is a type_2 string, we know the digits can be ended
+             by a trailing sign.  */
+          if( ch == ascii_plus )
+            {
+            state = SPACE5;
+            }
+          else if( ch == ascii_minus )
+            {
+            sign = -1;
+            state = SPACE5;
+            }
+          else if( tolower(ch) == ascii_d && tolower(*p) == ascii_b )
+            {
+            p += 1;
+            sign = -1;
+            state = SPACE5;
+            }
+          else if( tolower(ch) == ascii_c && tolower(*p) == ascii_r )
+            {
+            p += 1;
+            sign = -1;
+            state = SPACE5;
+            }
+          else
+            {
+            // We have a bad character.  Set the errcode to be the position of
+            // the bad character, and adjust p to break out of the loop.
+            // Set the state so that the default error processing is suppressed
+            errcode = p - pstart;
+            p = pend;
+            }
+          }
+        else
+          {
+          // We have a bad character.  Set the errcode to be the position of
+          // the bad character, and adjust p to break out of the loop.
+          // Set the state so that the default error processing is suppressed
+          errcode = p - pstart;
+          p = pend;
+          }
+        break;
+
+      case SPACE5  :
+        /* These are the final trailing spaces.  */
+       if( ch == ascii_space )
+          {
+          // Just eat spaces.
+          }
+        else
+          {
+          // We have a bad character.  Set the errcode to be the position of
+          // the bad character, and adjust p to break out of the loop.
+          // Set the state so that the default error processing is suppressed
+          errcode = p - pstart;
+          p = pend;
+          }
         break;
       }
     }
-  if( sign == 0 )
-    {
-    sign = 1;
-    }
   retval *= sign;
 
-  if( state != after_digits && state != final_space && state != digits )
+  if(   !errcode
+     && state != DIGITSL
+     && state != DIGITSR
+     && state != SPACE4
+     && state != SPACE5 )
     {
-    // We broke out of the loop too soon:
+    // We got to the end of the loop, but not in a valid place.
+    errcode = pend - pstart + 1;
+    }
+
+  if( !errcode && next_must_be_digit)
+    {
+    // The final character must have been a comma.
+    errcode = pend - pstart + 1;
+    }
+
+  if( !errcode && !digit_count)
+    {
+    // The final character must have been a comma.
     errcode = pend - pstart + 1;
     }
 
@@ -3243,7 +3510,8 @@ __gg__numval_c( cblc_field_t *dest,
                     size_t        src_size,
               const cblc_field_t *crcy,
                     size_t        crcy_offset,
-                    size_t        crcy_size
+                    size_t        crcy_size,
+                    int           anycase
                 )
   {
   numval_c( dest,
@@ -3252,7 +3520,8 @@ __gg__numval_c( cblc_field_t *dest,
             src_size,
             crcy,
             crcy_offset,
-            crcy_size);
+            crcy_size,
+            anycase);
   }
 
 extern "C"
@@ -3263,8 +3532,8 @@ __gg__test_numval_c(cblc_field_t *dest,
                     size_t        src_size,
               const cblc_field_t *crcy,
                     size_t        crcy_offset,
-                    size_t        crcy_size
-                    )
+                    size_t        crcy_size,
+                    int           anycase )
   {
   int retval = numval_c(NULL,
                         src,
@@ -3272,7 +3541,8 @@ __gg__test_numval_c(cblc_field_t *dest,
                         src_size,
                         crcy,
                         crcy_offset,
-                        crcy_size);
+                        crcy_size,
+                        anycase);
   __gg__int128_to_field(dest,
                         retval,
                         NO_RDIGITS,
@@ -4134,24 +4404,16 @@ __gg__variance( cblc_field_t *dest,
 
 extern "C"
 void
-__gg__when_compiled(cblc_field_t *dest, size_t tv_sec, long tv_nsec)
+__gg__when_compiled(cblc_field_t *dest, const char *when_compiled_string)
   {
-  struct cbl_timespec tp = {};
-  tp.tv_sec  = tv_sec;
-  tp.tv_nsec = tv_nsec;
-  char retval[DATE_STRING_BUFFER_SIZE];
-  timespec_to_string(retval, tp);
-
-  // Do these before the iconverter, because that routine can clobber the
-  // return value 'converted'
   charmap_t *charmap = __gg__get_charmap(dest->encoding);
   cbl_char_t space = charmap->mapped_character(ascii_space);
 
   size_t nbytes;
   const char *converted = __gg__iconverter(DEFAULT_SOURCE_ENCODING,
                                            dest->encoding,
-                                           retval,
-                                           strlen(retval),
+                                           when_compiled_string,
+                                           strlen(when_compiled_string),
                                            &nbytes);
   __gg__adjust_dest_size(dest, nbytes);
   size_t dest_length = dest->capacity;
@@ -4427,7 +4689,7 @@ gets_day_of_week( const char *p,
   // it be 1 to 7, 1 being Monday
   int digits[1];
   int day_of_week = gets_int(1, p, pend, charmap, digits);
-  if( day_of_week<0 || day_of_week >7)
+  if( day_of_week<1 || day_of_week >7)
     {
     // The single character at source is no good:
     return 1;
@@ -4792,18 +5054,24 @@ fill_cobol_tm(cobol_tm &ctm,
   int retval = 1;
   int errpos;
 
-  // At this juncture, we expect both the format and the source to have valid
-  // data.  If they don't, it's because the source is too short, and thus
-  // retval is the failure point.
+  /* One format is special, in that the format has a decimal separator, but
+     the data must not have the separator.  */
+
+  bool is_basic_common_time = strstr(format, "hhmmss.s");
+
+  /* At this juncture, we expect both the format and the source to have valid
+     data.  We walk the data, and report the point where the input data doesn't
+     match the format.  When the data are good, we return zero.  */
+
   int bump;
   while( format < format_end && source < source_end )
     {
     unsigned char ch = *format;
 
     if(    ch == ascii_T
-           || ch == ascii_colon
-           || ch == ascii_minus
-           || ch == ascii_W)
+        || ch == ascii_colon
+        || ch == ascii_minus
+        || ch == ascii_W)
       {
       // These are just formatting characters.  They need to be duplicated,
       // but are otherwise ignored.
@@ -4817,7 +5085,7 @@ fill_cobol_tm(cobol_tm &ctm,
 
     if( ch == ascii_plus )
       {
-      // This flags a following hhmm offset.  It needs to match a '+' or '-'
+      // This flags a following 0000 or 00:00 offset .
       if(    (unsigned char)*source != ascii_plus
           && (unsigned char)*source != ascii_minus
           && (unsigned char)*source != ascii_zero)
@@ -4826,7 +5094,6 @@ fill_cobol_tm(cobol_tm &ctm,
         }
       if( (unsigned char)*source == ascii_zero )
         {
-        // The next four characters have to be zeroes
         if( (unsigned char)source[1] != ascii_zero )
           {
           retval += 1;
@@ -4837,15 +5104,33 @@ fill_cobol_tm(cobol_tm &ctm,
           retval += 2;
           break;
           }
-        if( (unsigned char)source[3] != ascii_zero )
+        if( (unsigned char)source[3] == ascii_colon )
           {
-          retval += 3;
-          break;
+          // This is the extended form, with a colon followed by zeroes
+          if( (unsigned char)source[4] != ascii_zero )
+            {
+            retval += 4;
+            break;
+            }
+          if( (unsigned char)source[5] != ascii_zero )
+            {
+            retval += 5;
+            break;
+            }
           }
-        if( (unsigned char)source[4] != ascii_zero )
+        else
           {
-          retval += 4;
-          break;
+          // This is the common form, just a couple of zeroes
+          if( (unsigned char)source[3] != ascii_zero )
+            {
+            retval += 3;
+            break;
+            }
+          if( (unsigned char)source[4] != ascii_zero )
+            {
+            retval += 4;
+            break;
+            }
           }
         }
 
@@ -4856,12 +5141,25 @@ fill_cobol_tm(cobol_tm &ctm,
 
     if( ch == decimal_point )
       {
-      // This indicates we are starting to process fractional seconds
-      if( *source != decimal_point )
+      /* This indicates we are starting to process fractional seconds.  When
+         we are in basic common time, the format has a decimal_point, but the
+         data don't.  */
+      if( !is_basic_common_time && *source != decimal_point)
         {
         break;
         }
+
       in_nanoseconds = true;
+
+      if( is_basic_common_time )
+        {
+        /* This is slightly different from everything else, because the format
+           and retval need to be bumped while the source does not.  */
+        retval += 1;
+        format += 1;
+        // source += 0;
+        continue;
+        }
       bump = 1;
       goto proceed;
       }
@@ -4997,11 +5295,10 @@ fill_cobol_tm(cobol_tm &ctm,
       goto proceed;
       }
 
-    if( ch == ascii_Z || ch == ascii_z )
+    if( ch == ascii_Z )
       {
       // This has to be the end of the road
-      if(    (unsigned char)source[0] != ascii_Z
-          && (unsigned char)source[0] != ascii_z )
+      if( (unsigned char)source[0] != ascii_Z )
         {
         retval += 0;
         break;
@@ -5042,6 +5339,8 @@ __gg__test_formatted_datetime(cblc_field_t *dest,
                               size_t arg2_size)
 
   {
+  // FUNCTION TEST-FORMATTED-DATETIME
+
   struct cobol_tm ctm = {};
 
   int retval = fill_cobol_tm( ctm,
@@ -5267,14 +5566,16 @@ floating_format_tester( char const * const f,
   {
   // This routine operates in ASCII space
 
+  /* Note:  The 2023 ISO specification for numval-f doesn't match the
+     specification for floating-point numeric literals.  The spec for
+     literals says that the exponent "may" be signed, while the spec for
+     numval-f shows that the exponent must be signed.  I am relaxing the
+     numval-f to "may" from "must".  */
+
   // retval will be incremented by one before return, so -1 will become zero,
   // meaning the value is okay.
   int retval = -1;
-  char ch_mantissa_zeroes = ascii_0;
   char ch_exponent_char   = NULLCH;
-  char ch_exponent_zeroes = ascii_0;
-  char ch_mantissa_sign   = NULLCH;
-  char ch_exponent_sign   = NULLCH;
   int  mantissa_digits    = 0;
   int  exponent_digits    = 0;
 
@@ -5310,7 +5611,6 @@ floating_format_tester( char const * const f,
         if(    ch == ascii_minus
             || ch == ascii_plus)
           {
-          ch_mantissa_sign = ch;
           state = SPACE2;
           break;
           }
@@ -5318,18 +5618,18 @@ floating_format_tester( char const * const f,
           {
           /* This starts a string of mantissa digits before a possible decimal
              separator.  */
-          ch_mantissa_zeroes |= ch;
           mantissa_digits += 1;
           state = DIGITS1;
           break;
           }
-        if( __gg__decimal_point )
+        if( ch == __gg__decimal_point )
           {
           state = DIGITS2;
           break;
           }
         /*  This is a disallowed character.  Flag the location.  */
         retval = index;
+        index  = f_end - f;
         break;
 
       case SPACE2:
@@ -5342,7 +5642,6 @@ floating_format_tester( char const * const f,
           }
         if( ch >= ascii_0 && ch <= ascii_9 )
           {
-          ch_mantissa_zeroes |= ch;
           mantissa_digits += 1;
           state = DIGITS1;
           break;
@@ -5354,16 +5653,16 @@ floating_format_tester( char const * const f,
           break;
           }
         retval = index;
+        index  = f_end - f;
         break;
 
       case DIGITS1:
         /* We are in the mantissa digits to the left of a possible decimal
-           separator.  Valid characters here are more digits the decimal
-           separator, and a space.  */
+           separator.  Valid characters here are more digits, the decimal
+           separator, the E/e, and a space.  */
         if( ch >= ascii_0 && ch <= ascii_9 )
           {
           // This is another digit; just keep looking.
-          ch_mantissa_zeroes |= ch;
           mantissa_digits += 1;
           break;
           }
@@ -5373,14 +5672,26 @@ floating_format_tester( char const * const f,
           state = DIGITS2;
           break;
           }
-
         if( ch == ascii_space )
           {
           state = SPACE3;
           break;
           }
+        if( ch == ascii_E || ch == ascii_e )
+          {
+          // We are entering the exponent.
+          if( mantissa_digits == 0 )
+            {
+            retval = index;
+            index  = f_end - f;
+            }
+          ch_exponent_char = ch;
+          state = SPACE4;
+          break;
+          }
 
         retval = index;
+        index  = f_end - f;
         break;
 
       case DIGITS2:
@@ -5390,7 +5701,6 @@ floating_format_tester( char const * const f,
         if( ch >= ascii_0 && ch <= ascii_9 )
           {
           // This is another digit; just keep looking.
-          ch_mantissa_zeroes |= ch;
           mantissa_digits += 1;
           break;
           }
@@ -5403,17 +5713,17 @@ floating_format_tester( char const * const f,
         if( ch == ascii_E || ch == ascii_e )
           {
           // We are entering the exponent.
-          if( ch_mantissa_zeroes == ascii_0 && ch_mantissa_sign == ascii_minus)
+          if( mantissa_digits == 0 )
             {
-            /* Entering the exponent with a mantissa of zeroes with a minus
-               sign is an error.  */
             retval = index;
+            index  = f_end - f;
             }
           ch_exponent_char = ch;
           state = SPACE4;
           break;
           }
         retval = index;
+        index  = f_end - f;
         break;
 
       case SPACE3:
@@ -5426,17 +5736,17 @@ floating_format_tester( char const * const f,
           }
         if( ch == ascii_E || ch == ascii_e )
           {
-          if( ch_mantissa_zeroes == ascii_0 && ch_mantissa_sign == ascii_minus)
+          if( mantissa_digits == 0 )
             {
-            /* Entering the exponent with a mantissa of zeroes with a minus
-               sign is an error.  */
             retval = index;
+            index  = f_end - f;
             }
           ch_exponent_char = ch;
           state = SPACE4;
           break;
           }
         retval = index;
+        index  = f_end - f;
         break;
 
       case SPACE4:
@@ -5450,28 +5760,17 @@ floating_format_tester( char const * const f,
           }
         if( ch == ascii_minus || ch == ascii_plus )
           {
-          if( ch == ascii_minus && ch_mantissa_zeroes == ascii_0 )
-            {
-            // When mantissa is zero, the exponent sign can't be negative
-            retval = index;
-            }
-          ch_exponent_sign = ch;
           state = SPACE5;
           break;
           }
-        if( ch >= ascii_0 && ch <= ascii_9 )
-          {
-          ch_exponent_zeroes |= ch;
-          exponent_digits += 1;
-          if( ch_mantissa_zeroes == ascii_0 && ch != ascii_0 )
-            {
-            // If the mantissa is zero, the exponent has to be zero.
-            retval = index;
-            }
-          state = DIGITS3;
-          break;
-          }
+//        if( ch >= ascii_0 && ch <= ascii_9 )
+//          {
+//          exponent_digits += 1;
+//          state = DIGITS3;
+//          break;
+//          }
         retval = index;
+        index  = f_end - f;
         break;
 
       case SPACE5:
@@ -5483,17 +5782,12 @@ floating_format_tester( char const * const f,
           }
         if( ch >= ascii_0 && ch <= ascii_9 )
           {
-          ch_exponent_zeroes |= ch;
           exponent_digits += 1;
-          if( ch_mantissa_zeroes == ascii_0 && ch != ascii_0 )
-            {
-            // If the mantissa is zero, the exponent has to be zero.
-            retval = index;
-            }
           state = DIGITS3;
           break;
           }
         retval = index;
+        index  = f_end - f;
         break;
 
       case DIGITS3:
@@ -5501,17 +5795,12 @@ floating_format_tester( char const * const f,
            more digits (up to the maximum of four) and a space.  */
         if( ch >= ascii_0 && ch <= ascii_9 )
           {
-          ch_exponent_zeroes |= ch;
           exponent_digits += 1;
           if( exponent_digits > MAXIMUM_EXPONENT_DIGITS )
             {
             // There is a limit to the number of exponent digits.
             retval = index;
-            }
-          if( ch_mantissa_zeroes == ascii_0 && ch != ascii_0 )
-            {
-            // If the mantissa is zero, the exponent has to be zero.
-            retval = index;
+            index = f_end - f;
             }
           break;
           }
@@ -5521,6 +5810,7 @@ floating_format_tester( char const * const f,
           break;
           }
         retval = index;
+        index  = f_end - f;
         break;
 
       case SPACE6:
@@ -5531,11 +5821,7 @@ floating_format_tester( char const * const f,
         break;
         }
       retval = index;
-      break;
-      }
-
-    if( retval > -1 )
-      {
+      index  = f_end - f;
       break;
       }
     index += 1;
@@ -5548,20 +5834,6 @@ floating_format_tester( char const * const f,
     retval = index;
     }
 
-  if( retval == -1 && ch_mantissa_zeroes == ascii_0 )
-    {
-    if( ch_exponent_zeroes != ascii_0 )
-      {
-      // When the mantissa is zero, the exponent has to be zero
-      retval = index;
-      }
-    if( ch_mantissa_sign == ascii_minus || ch_exponent_sign == ascii_minus )
-      {
-      // When the mantissa is zero, the signs have to be positive.
-      retval = index;
-      }
-    }
-
   if( retval == -1 )
     {
     if( ch_exponent_char && exponent_digits == 0 )
@@ -5569,7 +5841,7 @@ floating_format_tester( char const * const f,
       retval = index;
       }
     }
-  
+
   retval += 1;
   return retval;
   }
@@ -5606,6 +5878,11 @@ __gg__numval_f( cblc_field_t *dest,
     while( data < data_end )
       {
       char ch = *data++;
+      if( ch == __gg__decimal_point )
+        {
+        // This handles both DECIMAL IS COMMA and DECIMAL IS PERIOD
+        ch = ascii_period;
+        }
       if( ch != ascii_space )
         {
         *p++ = ch;
@@ -6064,7 +6341,7 @@ __gg__locale_date(cblc_field_t *dest,
     {
     // Default locale
     size_t nbytes;
-    char *converted = mconvert_to_c_string(arg1->encoding,
+    char *converted = __gg__miconverter(arg1->encoding,
                                            DEFAULT_SOURCE_ENCODING,
                                            arg1->data + arg1_o,
                                            arg1_s,
@@ -6110,7 +6387,7 @@ __gg__locale_time(cblc_field_t *dest,
     {
     // Default locale
     size_t nbytes;
-    char *converted = mconvert_to_c_string(arg1->encoding,
+    char *converted = __gg__miconverter(arg1->encoding,
                                            DEFAULT_SOURCE_ENCODING,
                                            arg1->data + arg1_o,
                                            arg1_s,

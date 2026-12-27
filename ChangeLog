@@ -1,3 +1,34 @@
+2026-12-11  Jan Beulich  <jbeulich@suse.com>
+
+	* MAINTAINERS.yml: Update email address.
+	* MAINTAINERS: Re-generate.
+
+2026-12-11  Igor Shevlyakov  <igor.shevlyakov@gmail.com>
+
+	* MAINTAINERS.yml: Move my Tachyum address to inactive_email and
+	inactive_DCO.
+
+2026-12-10  Tomasz Kamiński  <tkaminsk@redhat.com>
+
+	* MAINTAINERS: Regenerate.
+	* MAINTAINERS.yml: Add Reviewer: c++ runtime libs role,
+	additional e-mail, and forgeid.
+
+2026-12-09  Luke Zhuang  <luke.zhuang@linux.alibaba.com>
+
+	* MAINTAINERS: Regenerate.
+	* MAINTAINERS.yml: Add myself.
+
+2026-12-09  Jue Wang  <juewang@linux.alibaba.com>
+
+	* MAINTAINERS: Regenerate.
+	* MAINTAINERS.yml: Add myself.
+
+2026-12-09  Sendao Yan  <yansendao@126.com>
+
+	* MAINTAINERS.yml: Add Sendao Yan.
+	* MAINTAINERS: Regenerate.
+
 2026-12-07  Eugene Rozenfeld  <erozen@amazon.com>
 
 	* MAINTAINERS.yml: Update my email address.

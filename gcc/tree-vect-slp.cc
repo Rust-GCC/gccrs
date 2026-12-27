@@ -136,6 +136,7 @@ _slp_tree::_slp_tree ()
   SLP_TREE_TYPE (this) = undef_vec_info_type;
   this->data = NULL;
   this->si = NULL;
+  this->cost_vec = vNULL;
 }
 
 /* Tear down a SLP node.  */
@@ -159,6 +160,7 @@ _slp_tree::~_slp_tree ()
     free (failed);
   if (this->data)
     delete this->data;
+  this->cost_vec.release ();
 }
 
 /* Push the single SSA definition in DEF to the vector of vector defs.  */
@@ -1753,26 +1755,6 @@ vect_build_slp_tree_1 (vec_info *vinfo, unsigned char *swap,
       matches[0] = -1;
       return false;
     }
-  /* Check nunits required but continue analysis, producing matches[]
-     as if nunits was not an issue.  This allows splitting of groups
-     to happen.  */
-  unsigned HOST_WIDE_INT const_nunits = 0;
-  if (vectype
-      && is_a <bb_vec_info> (vinfo)
-      && !multiple_p (group_size, TYPE_VECTOR_SUBPARTS (vectype)))
-    {
-      if (!TYPE_VECTOR_SUBPARTS (vectype).is_constant (&const_nunits)
-	  || const_nunits > group_size)
-	{
-	  if (dump_enabled_p ())
-	    dump_printf_loc (MSG_MISSED_OPTIMIZATION, vect_location,
-			     "Build SLP failed: unrolling required "
-			     "in basic block SLP\n");
-	  /* Fatal mismatch.  */
-	  matches[0] = -1;
-	  return false;
-	}
-    }
 
   gcc_assert (vectype || !gimple_get_lhs (first_stmt_info->stmt));
   *node_vectype = vectype;
@@ -2055,9 +2037,13 @@ vect_build_slp_tree (vec_info *vinfo,
       /* Keep a reference for the bst_map use.  */
       SLP_TREE_REF_COUNT (res)++;
       /* For BB vectorization nodes that need splitting should be failed.  */
-      gcc_assert (!is_a <bb_vec_info> (vinfo)
-		  || multiple_p (group_size,
-				 TYPE_VECTOR_SUBPARTS (res->vectype)));
+      if (bb_vec_info bb_vinfo = dyn_cast <bb_vec_info> (vinfo))
+	{
+	  poly_uint64 nunits = TYPE_VECTOR_SUBPARTS (res->vectype);
+	  gcc_assert ((bb_vinfo->prefer_partial_vectors_p
+		       && known_le (group_size, nunits))
+		      || multiple_p (group_size, nunits));
+	}
     }
   return res_;
 }
@@ -2102,21 +2088,35 @@ vect_slp_build_two_operator_nodes (slp_tree perm, tree vectype,
   SLP_TREE_CHILDREN (perm).quick_push (child2);
 }
 
-/* For isomorphic matches[], indicate a splitting point according to
-   CONST_NUNITS.  */
+/* For isomorphic matches[], indicate a splitting point within an SLP group of
+   GROUP_SIZE stmts according to the NUNITS of its vector type.  */
 
 static void
 force_split_matches (match_elt_t *matches, unsigned group_size,
-		     unsigned const_nunits)
+		     poly_uint64 nunits)
 {
   if (dump_enabled_p ())
     dump_printf_loc (MSG_MISSED_OPTIMIZATION, vect_location,
 		     "Build SLP failed: unrolling required "
 		     "in basic block SLP\n");
 
-  /* With constant vector elements simulate a mismatch at the
+  /* With constant or minimum vector length, simulate a mismatch at the
      point we need to split.  But indicate the tail is isomorphic.  */
+  unsigned const_nunits = constant_lower_bound (nunits);
+  gcc_assert ((const_nunits & (const_nunits - 1)) == 0);
   unsigned tail = group_size & (const_nunits - 1);
+
+  /* An SLP group size can be exactly divisible by the minimum number of lanes
+     provided by its variable-length vector type, despite the required number of
+     vectors of that type being unknown.  In such cases, split off one group
+     of minimum vector length.  */
+  if (tail == 0)
+    {
+      gcc_assert (!nunits.is_constant ());
+      tail = const_nunits;
+    }
+
+  gcc_assert (group_size >= tail);
   for (unsigned i = 0; i < group_size - tail; ++i)
     matches[i] = 0;
   for (unsigned i = group_size - tail; i < group_size; ++i)
@@ -2224,8 +2224,13 @@ vect_build_slp_tree_2 (vec_info *vinfo, slp_tree node,
 			      &vectype))
     return NULL;
 
+  /* Split an SLP group if its elements cannot be represented by an integral
+     number of vectors of the chosen type.  For variable-length types, assume
+     that a single vector can represent any number of elements not greater
+     than its minimum number of lanes.  */
   bool soft_fail
     = (is_a <bb_vec_info> (vinfo)
+       && maybe_gt (group_size, TYPE_VECTOR_SUBPARTS (vectype))
        && !multiple_p (group_size, TYPE_VECTOR_SUBPARTS (vectype)));
 
   /* If the SLP node is a load, terminate the recursion unless masked.  */
@@ -2235,7 +2240,7 @@ vect_build_slp_tree_2 (vec_info *vinfo, slp_tree node,
       if (soft_fail)
 	{
 	  force_split_matches (matches, group_size,
-			       TYPE_VECTOR_SUBPARTS (vectype).to_constant ());
+			       TYPE_VECTOR_SUBPARTS (vectype));
 	  return NULL;
 	}
       if (STMT_VINFO_GATHER_SCATTER_P (stmt_info))
@@ -2371,7 +2376,7 @@ vect_build_slp_tree_2 (vec_info *vinfo, slp_tree node,
       if (soft_fail)
 	{
 	  force_split_matches (matches, group_size,
-			       TYPE_VECTOR_SUBPARTS (vectype).to_constant ());
+			       TYPE_VECTOR_SUBPARTS (vectype));
 	  return NULL;
 	}
       /* vect_build_slp_tree_2 determined all BIT_FIELD_REFs reference
@@ -2577,13 +2582,20 @@ vect_build_slp_tree_2 (vec_info *vinfo, slp_tree node,
 		  /* Check whether we can build the invariant.  If we can't
 		     we never will be able to.  */
 		  tree type = TREE_TYPE (chains[0][n].op);
-		  if (!GET_MODE_SIZE (vinfo->vector_mode).is_constant ()
-		      && (TREE_CODE (type) == BOOLEAN_TYPE
-			  || !can_duplicate_and_interleave_p (vinfo, group_size,
-							      type)))
+		  if (!GET_MODE_SIZE (vinfo->vector_mode).is_constant ())
 		    {
-		      matches[0] = -1;
-		      goto out;
+		      if (TREE_CODE (type) == BOOLEAN_TYPE)
+			{
+			  matches[0] = -1;
+			  goto out;
+			}
+		      if (!is_a <bb_vec_info> (vinfo)
+			  && !can_duplicate_and_interleave_p (vinfo, group_size,
+							       type))
+			{
+			  matches[0] = -1;
+			  goto out;
+			}
 		    }
 		}
 	      else if (dt != vect_internal_def)
@@ -3025,7 +3037,7 @@ out:
 		    uniform_val = NULL_TREE;
 		    break;
 		  }
-	      if (!uniform_val
+	      if (!uniform_val && !is_a <bb_vec_info> (vinfo)
 		  && !can_duplicate_and_interleave_p (vinfo,
 						      oprnd_info->ops.length (),
 						      TREE_TYPE (op0)))
@@ -3050,7 +3062,7 @@ out:
 	  if (soft_fail)
 	    {
 	      force_split_matches (matches, group_size,
-				   TYPE_VECTOR_SUBPARTS (vectype).to_constant ());
+				   TYPE_VECTOR_SUBPARTS (vectype));
 	      goto fail;
 	    }
 	  slp_tree invnode = vect_create_new_slp_node (oprnd_info->ops);
@@ -3286,8 +3298,7 @@ fail:
 		{
 		  if (matches[0] == -1)
 		    force_split_matches (matches, group_size,
-					 TYPE_VECTOR_SUBPARTS
-					   (vectype).to_constant ());
+					 TYPE_VECTOR_SUBPARTS (vectype));
 		}
 	      else
 		{
@@ -3317,8 +3328,7 @@ fail:
      have to soft-fail the parent in that case.  */
   if (soft_fail)
     {
-      force_split_matches (matches, group_size,
-			   TYPE_VECTOR_SUBPARTS (vectype).to_constant ());
+      force_split_matches (matches, group_size, TYPE_VECTOR_SUBPARTS (vectype));
       for (slp_tree child : children)
 	if (child)
 	  vect_free_slp_tree (child);
@@ -5327,8 +5337,14 @@ vect_analyze_slp_instance (vec_info *vinfo,
 	  tree vectype = get_vectype_for_scalar_type (vinfo, scalar_type,
 						      1 << floor_log2 (i));
 	  unsigned HOST_WIDE_INT const_nunits;
-	  if (vectype
-	      && TYPE_VECTOR_SUBPARTS (vectype).is_constant (&const_nunits))
+	  bool split_p = false;
+	  if (vectype)
+	    {
+	      poly_uint64 nunits = TYPE_VECTOR_SUBPARTS (vectype);
+	      const_nunits = constant_lower_bound (nunits);
+	      split_p = (i >= const_nunits);
+	    }
+	  if (split_p)
 	    {
 	      /* Split into two groups at the first vector boundary.  */
 	      gcc_assert ((const_nunits & (const_nunits - 1)) == 0);
@@ -8866,9 +8882,11 @@ vect_make_slp_decision (loop_vec_info loop_vinfo)
 
 /* Initialize a bb_vec_info struct for the statements in BBS basic blocks.  */
 
-_bb_vec_info::_bb_vec_info (vec<basic_block> _bbs, vec_info_shared *shared)
-  : vec_info (vec_info::bb, shared),
-    roots (vNULL)
+_bb_vec_info::_bb_vec_info (vec<basic_block> _bbs, vec_info_shared *shared,
+			    bool prefer_partial_vectors_p)
+  : vec_info (vec_info::bb, shared), roots (vNULL),
+    prefer_partial_vectors_p (prefer_partial_vectors_p),
+    maybe_chose_partial_vector_p (false)
 {
   /* The region we are operating on.  bbs[0] is the entry, excluding
      its PHI nodes.  In the future we might want to track an explicit
@@ -8898,7 +8916,6 @@ _bb_vec_info::_bb_vec_info (vec<basic_block> _bbs, vec_info_shared *shared)
 	}
     }
 }
-
 
 /* Free BB_VINFO struct, as well as all the stmt_vec_info structs of all the
    stmts in the basic block.  */
@@ -8938,14 +8955,13 @@ _bb_vec_info::~_bb_vec_info ()
 
 static bool
 vect_slp_analyze_node_operations_1 (vec_info *vinfo, slp_tree node,
-				    slp_instance node_instance,
-				    stmt_vector_for_cost *cost_vec)
+				    slp_instance node_instance)
 {
   /* Handle purely internal nodes.  */
   if (SLP_TREE_PERMUTE_P (node))
     {
       gcc_checking_assert (!SLP_TREE_REPRESENTATIVE (node));
-      if (!vectorizable_slp_permutation (vinfo, NULL, node, cost_vec))
+      if (!vectorizable_slp_permutation (vinfo, NULL, node, &node->cost_vec))
 	return false;
 
       stmt_vec_info slp_stmt_info;
@@ -8956,14 +8972,14 @@ vect_slp_analyze_node_operations_1 (vec_info *vinfo, slp_tree node,
 	      && STMT_VINFO_LIVE_P (slp_stmt_info)
 	      && !vectorizable_live_operation (vinfo, slp_stmt_info, node,
 					       node_instance, i,
-					       false, cost_vec))
+					       false, &node->cost_vec))
 	    return false;
 	}
       SLP_TREE_TYPE (node) = permute_info_type;
       return true;
     }
 
-  return vect_analyze_stmt (vinfo, node, node_instance, cost_vec);
+  return vect_analyze_stmt (vinfo, node, node_instance);
 }
 
 static int
@@ -9211,8 +9227,7 @@ static bool
 vect_slp_analyze_node_operations (vec_info *vinfo, slp_tree node,
 				  slp_instance node_instance,
 				  hash_set<slp_tree> &visited_set,
-				  vec<slp_tree> &visited_vec,
-				  stmt_vector_for_cost *cost_vec)
+				  vec<slp_tree> &visited_vec)
 {
   int i, j;
   slp_tree child;
@@ -9240,13 +9255,11 @@ vect_slp_analyze_node_operations (vec_info *vinfo, slp_tree node,
 
   bool res = true;
   unsigned visited_rec_start = visited_vec.length ();
-  unsigned cost_vec_rec_start = cost_vec->length ();
   bool seen_non_constant_child = false;
   FOR_EACH_VEC_ELT (SLP_TREE_CHILDREN (node), i, child)
     {
       res = vect_slp_analyze_node_operations (vinfo, child, node_instance,
-					      visited_set, visited_vec,
-					      cost_vec);
+					      visited_set, visited_vec);
       if (!res)
 	break;
       if (child && SLP_TREE_DEF_TYPE (child) != vect_constant_def)
@@ -9267,8 +9280,7 @@ vect_slp_analyze_node_operations (vec_info *vinfo, slp_tree node,
     }
 
   if (res)
-    res = vect_slp_analyze_node_operations_1 (vinfo, node, node_instance,
-					      cost_vec);
+    res = vect_slp_analyze_node_operations_1 (vinfo, node, node_instance);
   /* If analysis failed we have to pop all recursive visited nodes
      plus ourselves.  */
   if (!res)
@@ -9280,8 +9292,8 @@ vect_slp_analyze_node_operations (vec_info *vinfo, slp_tree node,
 	  SLP_TREE_TYPE (nd) = undef_vec_info_type;
 	  delete nd->data;
 	  nd->data = nullptr;
+	  nd->cost_vec.release ();
 	}
-      cost_vec->truncate (cost_vec_rec_start);
     }
 
   /* When the node can be vectorized cost invariant nodes it references.
@@ -9331,7 +9343,7 @@ vect_slp_analyze_node_operations (vec_info *vinfo, slp_tree node,
 	  if (!vect_get_num_copies_for_invariant (vinfo, child, &nvectors,
 						  &excess_elts))
 	    return false;
-	  vect_prologue_cost_for_slp (child, nvectors, cost_vec);
+	  vect_prologue_cost_for_slp (child, nvectors, &child->cost_vec);
 	}
 
   /* If this node or any of its children can't be vectorized, try pruning
@@ -9354,7 +9366,6 @@ vect_slp_analyze_node_operations (vec_info *vinfo, slp_tree node,
 static void
 vect_bb_slp_mark_live_stmts (bb_vec_info bb_vinfo, slp_tree node,
 			     slp_instance instance,
-			     stmt_vector_for_cost *cost_vec,
 			     hash_set<stmt_vec_info> &svisited,
 			     hash_set<slp_tree> &visited)
 {
@@ -9454,7 +9465,8 @@ vect_bb_slp_mark_live_stmts (bb_vec_info bb_vinfo, slp_tree node,
 		 nodes.  */
 	      STMT_VINFO_LIVE_P (stmt_info) = true;
 	      if (!vectorizable_live_operation (bb_vinfo, stmt_info, node,
-						instance, i, false, cost_vec))
+						instance, i, false,
+						&node->cost_vec))
 		{
 		  STMT_VINFO_LIVE_P (stmt_info) = false;
 		  mark_visited = false;
@@ -9468,7 +9480,7 @@ vect_bb_slp_mark_live_stmts (bb_vec_info bb_vinfo, slp_tree node,
   slp_tree child;
   FOR_EACH_VEC_ELT (SLP_TREE_CHILDREN (node), i, child)
     if (child && SLP_TREE_DEF_TYPE (child) == vect_internal_def)
-      vect_bb_slp_mark_live_stmts (bb_vinfo, child, instance, cost_vec,
+      vect_bb_slp_mark_live_stmts (bb_vinfo, child, instance,
 				   svisited, visited);
 }
 
@@ -9490,17 +9502,16 @@ vect_bb_slp_mark_live_stmts (bb_vec_info bb_vinfo)
 	STMT_VINFO_LIVE_P (SLP_INSTANCE_ROOT_STMTS (instance)[0]) = true;
       vect_location = instance->location ();
       vect_bb_slp_mark_live_stmts (bb_vinfo, SLP_INSTANCE_TREE (instance),
-				   instance, &instance->cost_vec,
-				   svisited, visited);
+				   instance, svisited, visited);
     }
 }
 
 /* Determine whether we can vectorize the reduction epilogue for INSTANCE.  */
 
 static bool
-vectorizable_bb_reduc_epilogue (slp_instance instance,
-				stmt_vector_for_cost *cost_vec)
+vectorizable_bb_reduc_epilogue (slp_instance instance)
 {
+  stmt_vector_for_cost *cost_vec = &instance->cost_vec;
   gassign *stmt = as_a <gassign *> (instance->root_stmts[0]->stmt);
   enum tree_code reduc_code = gimple_assign_rhs_code (stmt);
   if (reduc_code == MINUS_EXPR)
@@ -9508,6 +9519,9 @@ vectorizable_bb_reduc_epilogue (slp_instance instance,
   internal_fn reduc_fn;
   tree vectype = SLP_TREE_VECTYPE (SLP_INSTANCE_TREE (instance));
   if (!vectype
+      /* Partial-vector reductions are not yet implemented.  */
+      || !multiple_p (SLP_TREE_LANES (SLP_INSTANCE_TREE (instance)),
+		      TYPE_VECTOR_SUBPARTS (vectype))
       || !useless_type_conversion_p (TREE_TYPE (gimple_assign_lhs (stmt)),
 				     TREE_TYPE (vectype))
       || (maybe_ne (TYPE_VECTOR_SUBPARTS (vectype), 2u)
@@ -9590,6 +9604,25 @@ add_slp_costs (vector_costs *costs, stmt_vector_for_cost& cost_vec)
     }
 }
 
+/* Accumulate costs in unvisited nodes of the SLP subgraph at NODE to
+   VECTOR_COSTS adding to VISITED.  */
+
+static void
+vect_collect_slp_cost (slp_tree node, stmt_vector_for_cost& vector_costs,
+		       hash_set<slp_tree> &visited)
+{
+  if (visited.add (node))
+    return;
+
+  if (SLP_TREE_DEF_TYPE (node) == vect_internal_def)
+    for (slp_tree child : SLP_TREE_CHILDREN (node))
+      if (child)
+	vect_collect_slp_cost (child, vector_costs, visited);
+
+  vector_costs.reserve (node->cost_vec.length ());
+  vector_costs.splice (node->cost_vec);
+}
+
 /* Analyze statements in SLP instances of VINFO.  Return true if the
    operations are supported. */
 
@@ -9605,14 +9638,11 @@ vect_slp_analyze_operations (vec_info *vinfo)
   for (i = 0; vinfo->slp_instances.iterate (i, &instance); )
     {
       auto_vec<slp_tree> visited_vec;
-      stmt_vector_for_cost cost_vec;
-      cost_vec.create (2);
       if (is_a <bb_vec_info> (vinfo))
 	vect_location = instance->location ();
       if (!vect_slp_analyze_node_operations (vinfo,
 					     SLP_INSTANCE_TREE (instance),
-					     instance, visited, visited_vec,
-					     &cost_vec)
+					     instance, visited, visited_vec)
 	  /* CTOR instances require vectorized defs for the SLP tree root.  */
 	  || (SLP_INSTANCE_KIND (instance) == slp_inst_kind_ctor
 	      && (SLP_TREE_DEF_TYPE (SLP_INSTANCE_TREE (instance))
@@ -9625,16 +9655,15 @@ vect_slp_analyze_operations (vec_info *vinfo)
 					    (SLP_INSTANCE_TREE (instance))))))
 	  /* Check we can vectorize the reduction.  */
 	  || (SLP_INSTANCE_KIND (instance) == slp_inst_kind_bb_reduc
-	      && !vectorizable_bb_reduc_epilogue (instance, &cost_vec))
+	      && !vectorizable_bb_reduc_epilogue (instance))
 	  /* Check we can vectorize the gcond.  */
 	  || (SLP_INSTANCE_KIND (instance) == slp_inst_kind_gcond
 	      && !vectorizable_early_exit (as_a <loop_vec_info> (vinfo),
 					   SLP_INSTANCE_ROOT_STMTS (instance)[0],
 					   NULL,
 					   SLP_INSTANCE_TREE (instance),
-					   &cost_vec)))
+					   &instance->cost_vec)))
         {
-	  cost_vec.release ();
 	  slp_tree node = SLP_INSTANCE_TREE (instance);
 	  stmt_vec_info stmt_info;
 	  if (!SLP_INSTANCE_ROOT_STMTS (instance).is_empty ())
@@ -9665,25 +9694,32 @@ vect_slp_analyze_operations (vec_info *vinfo)
 		  delete node->data;
 		  node->data = nullptr;
 		}
+	      node->cost_vec.release ();
 	      visited.remove (node);
 	    }
 	  vect_free_slp_instance (instance);
           vinfo->slp_instances.ordered_remove (i);
 	}
       else
-	{
-	  i++;
-	  if (loop_vec_info loop_vinfo = dyn_cast<loop_vec_info> (vinfo))
-	    {
-	      add_slp_costs (loop_vinfo->vector_costs, cost_vec);
-	      cost_vec.release ();
-	    }
-	  else
-	    /* For BB vectorization remember the SLP graph entry
-	       cost for later.  */
-	    instance->cost_vec = cost_vec;
-	}
+	i++;
     }
+
+  /* Gather loop vectorization cost from the SLP graph and hand them
+     off to the target.  For BB vectorization costs are processed
+     in vect_bb_vectorization_profitable_p.  */
+  if (loop_vec_info loop_vinfo = dyn_cast<loop_vec_info> (vinfo))
+    {
+      visited.empty ();
+      stmt_vector_for_cost cost_vec = vNULL;
+      for (slp_instance instance : vinfo->slp_instances)
+	{
+	  cost_vec.safe_splice (instance->cost_vec);
+	  vect_collect_slp_cost (SLP_INSTANCE_TREE (instance),
+				 cost_vec, visited);
+	}
+      add_slp_costs (loop_vinfo->vector_costs, cost_vec);
+      cost_vec.release ();
+  }
 
   /* Now look for SLP instances with a root that are covered by other
      instances and remove them.  */
@@ -9935,7 +9971,6 @@ vect_bb_slp_scalar_cost (bb_vec_info vinfo,
     }
 }
 
-
 /* Comparator for the loop-index sorted cost vectors.  */
 
 static int
@@ -9951,12 +9986,14 @@ li_cost_vec_cmp (const void *a_, const void *b_, void *)
 }
 
 /* Check if vectorization of the basic block is profitable for the
-   subgraph denoted by SLP_INSTANCES.  */
+   subgraph denoted by SLP_INSTANCES.  CONTROL_COST gives the subgraph's
+   estimated share of the partial vector control setup costs for the whole
+   vectorizable region.  */
 
 static bool
 vect_bb_vectorization_profitable_p (bb_vec_info bb_vinfo,
 				    vec<slp_instance> slp_instances,
-				    loop_p orig_loop)
+				    loop_p orig_loop, int control_cost)
 {
   slp_instance instance;
   int i;
@@ -9976,11 +10013,19 @@ vect_bb_vectorization_profitable_p (bb_vec_info bb_vinfo,
 			      SLP_INSTANCE_TREE (instance), visited);
     }
 
+  hash_set<slp_tree> visited;
+  stmt_vector_for_cost vector_costs = vNULL;
+  FOR_EACH_VEC_ELT (slp_instances, i, instance)
+    {
+      vect_collect_slp_cost (SLP_INSTANCE_TREE (instance), vector_costs,
+			     visited);
+      vector_costs.safe_splice (instance->cost_vec);
+      instance->cost_vec.release ();
+    }
+
   /* Then DFS walk scalar stmts, performing costing and handling
      still live scalar stmts via the previously computed vector coverage.  */
   stmt_vector_for_cost scalar_costs = vNULL;
-  stmt_vector_for_cost vector_costs = vNULL;
-  hash_set<slp_tree> visited;
   hash_set<stmt_vec_info> svisited;
   FOR_EACH_VEC_ELT (slp_instances, i, instance)
     {
@@ -9997,8 +10042,17 @@ vect_bb_vectorization_profitable_p (bb_vec_info bb_vinfo,
 	    worklist.safe_push (stmt);
 	}
       vect_bb_slp_scalar_cost (bb_vinfo, worklist, &scalar_costs, svisited);
-      vector_costs.safe_splice (instance->cost_vec);
-      instance->cost_vec.release ();
+    }
+
+  if (control_cost)
+    {
+      enum vect_cost_for_stmt control_kind
+	= (bb_vinfo->partial_vector_style == vect_partial_vectors_len
+	     ? scalar_stmt
+	     : vector_stmt);
+
+      record_stmt_cost (&vector_costs, control_cost, control_kind, nullptr,
+			nullptr, NULL_TREE, 0, vect_prologue);
     }
 
   if (dump_enabled_p ())
@@ -10036,6 +10090,9 @@ vect_bb_vectorization_profitable_p (bb_vec_info bb_vinfo,
       /* SLP instance root stmts do not have an associated SLP node.  */
       else if (cost->stmt_info)
 	l = gimple_bb (cost->stmt_info->stmt)->loop_father->num;
+      /* Partial vector controls are generated at region entry.  */
+      else if (cost->where == vect_prologue && !cost->vectype)
+	l = bb_vinfo->bbs[0]->loop_father->num;
       /* And since vect_prologue_cost_for_slp can end up costing with
 	 neither, inherit from the previous node.  */
       li_vector_costs.quick_push (std::make_pair (l, cost));
@@ -10598,6 +10655,32 @@ vect_slp_analyze_bb_1 (bb_vec_info bb_vinfo, int n_stmts, bool &fatal,
       return false;
     }
 
+  /* For now, we don't expect to mix both masking and length approaches for one
+     basic block.  Fail if both are recorded.  */
+  if (!bb_vinfo->masks.is_empty () && !bb_vinfo->lens.is_empty ())
+    {
+      if (dump_enabled_p ())
+	dump_printf_loc (
+	  MSG_MISSED_OPTIMIZATION, vect_location,
+	  "not vectorized: can't vectorize a basic block with partial vectors "
+	  "because we don't expect to mix different approaches with partial "
+	  "vectors for the same basic block.\n");
+      return false;
+    }
+
+  /* Check whether we can generate the necessary controls.  */
+  if (!bb_vinfo->masks.is_empty ())
+    {
+      if (!vect_verify_full_masking (bb_vinfo)
+	  && !vect_verify_full_masking_avx512 (bb_vinfo))
+	return false;
+    }
+  else if (!bb_vinfo->lens.is_empty ())
+    {
+      if (!vect_verify_loop_lens (bb_vinfo))
+	return false;
+    }
+
   /* Mark all the statements that we vectorize.  */
   vect_bb_slp_mark_stmts_vectorized (bb_vinfo);
 
@@ -10607,6 +10690,162 @@ vect_slp_analyze_bb_1 (bb_vec_info bb_vinfo, int n_stmts, bool &fatal,
   vect_bb_partition_graph (bb_vinfo);
 
   return true;
+}
+
+/* Helper for vect_set_bb_slp_controls_partial_vectors.  Generate definitions
+   for all the rgroup controls in RGC.  */
+
+static void
+vect_set_bb_slp_controls_directly (bb_vec_info bb_vinfo, gimple_seq *seq,
+				   rgroup_controls *rgc)
+{
+  tree compare_type = bb_vinfo->rgroup_compare_type;
+
+  tree ctrl_type = rgc->type;
+  unsigned int nitems = rgc->max_nscalars_per_iter * rgc->factor;
+  tree zero_index = build_int_cst (compare_type, 0);
+  tree nitems_cst = build_int_cst (compare_type, nitems);
+
+  gcc_assert (rgc->controls.length () == 1);
+  tree ctrl = rgc->controls[0];
+  tree init_ctrl;
+
+  if (bb_vinfo->partial_vector_style == vect_partial_vectors_while_ult)
+    {
+      init_ctrl
+	= vect_gen_while (seq, ctrl_type, zero_index, nitems_cst, "max_mask");
+    }
+  else
+    {
+      gcc_assert (bb_vinfo->partial_vector_style == vect_partial_vectors_len);
+      init_ctrl = nitems_cst;
+    }
+
+  gimple *stmt = gimple_build_assign (ctrl, init_ctrl);
+  gimple_seq_add_stmt (seq, stmt);
+}
+
+/* Set up the rgroup controls for the region described by BB_VINFO, given that
+   the region uses partial vectors.  */
+
+static void
+vect_set_bb_slp_controls_partial_vectors (bb_vec_info bb_vinfo)
+{
+  gcc_assert ((bb_vinfo->partial_vector_style == vect_partial_vectors_while_ult
+	       && !bb_vinfo->masks.is_empty ())
+	      || (bb_vinfo->partial_vector_style == vect_partial_vectors_len
+		  && !bb_vinfo->lens.is_empty ()));
+
+  gimple_seq seq = NULL;
+  bool use_masks_p = !bb_vinfo->masks.is_empty ();
+
+  /* Iterate over all the rgroups and fill in their controls.  */
+  rgroup_controls *rgc;
+  unsigned int i;
+  auto_vec<rgroup_controls> *controls
+    = use_masks_p ? &bb_vinfo->masks.rgc_vec : &bb_vinfo->lens;
+  FOR_EACH_VEC_ELT (*controls, i, rgc)
+    if (!rgc->controls.is_empty ())
+      {
+	/* Set up the control for this group.  */
+	vect_set_bb_slp_controls_directly (bb_vinfo, &seq, rgc);
+      }
+
+  bb_vinfo->insert_seq_on_entry (NULL, seq);
+}
+
+/* Set up the rgroup controls for the region described by BB_VINFO in AVX512
+   style, given that the region uses partial vectors.  */
+
+static void
+vect_set_bb_slp_controls_partial_vectors_avx512 (bb_vec_info bb_vinfo)
+{
+  gcc_assert (bb_vinfo->partial_vector_style == vect_partial_vectors_avx512);
+  gcc_assert (!bb_vinfo->masks.is_empty ());
+
+  gimple_seq seq = NULL;
+
+  /* Iterate over all the rgroups and fill in their controls.  */
+  rgroup_controls *rgc;
+  unsigned int i;
+  auto_vec<rgroup_controls> *controls = &bb_vinfo->masks.rgc_vec;
+  FOR_EACH_VEC_ELT (*controls, i, rgc)
+    {
+      if (rgc->controls.is_empty ())
+	continue;
+
+      tree ctrl_type = rgc->type;
+
+      /* Provide a definition of the one vector in the control group.  */
+      gcc_assert (rgc->controls.length () == 1);
+      tree ctrl = rgc->controls[0];
+      tree vectype = rgc->compare_type;
+      tree nitems_cst = build_int_cst (TREE_TYPE (vectype), i + 1);
+
+      /* Build a vector, CMP_SERIES, to be compared with NITEMS_VEC.  For
+      example, if CMP_SERIES is { 0, 1, 2, 3, ... } and NITEMS_VEC is
+      { 2, 2, 2, 2, ... } then the result of a less-than comparison is
+      { T, T, F, F, ... }, which enables the first two lanes.  */
+      unsigned n = TYPE_VECTOR_SUBPARTS (ctrl_type).to_constant ();
+      tree_vector_builder builder (vectype, n, 1);
+      gcc_assert (rgc->max_nscalars_per_iter == 1);
+      for (unsigned j = 0; j < n; ++j)
+	{
+	  builder.quick_push (build_int_cst (TREE_TYPE (vectype), j));
+	}
+      tree cmp_series = builder.build ();
+
+      tree nitems_vec
+	= gimple_build_vector_from_val (&seq, vectype, nitems_cst);
+      tree init_ctrl
+	= gimple_build (&seq, LT_EXPR, ctrl_type, cmp_series, nitems_vec);
+      gimple *stmt = gimple_build_assign (ctrl, init_ctrl);
+      gimple_seq_add_stmt (&seq, stmt);
+    }
+
+  bb_vinfo->insert_seq_on_entry (NULL, seq);
+}
+
+/* Set up the rgroup controls for the region described by BB_VINFO, if
+   the region uses partial vectors.  */
+
+static void
+vect_set_bb_slp_controls (bb_vec_info bb_vinfo)
+{
+  if (bb_vinfo->partial_vector_style == vect_partial_vectors_avx512)
+    vect_set_bb_slp_controls_partial_vectors_avx512 (bb_vinfo);
+  else
+    vect_set_bb_slp_controls_partial_vectors (bb_vinfo);
+}
+
+/* Count the number of partial vector tail controls in the region described by
+   BB_VINFO.  */
+
+static int
+vect_count_bb_slp_controls (bb_vec_info bb_vinfo)
+{
+  int control_count = 0;
+
+  if (!bb_vinfo->masks.is_empty ())
+    {
+      gcc_assert (bb_vinfo->partial_vector_style == vect_partial_vectors_avx512
+		  || bb_vinfo->partial_vector_style
+		       == vect_partial_vectors_while_ult);
+
+      for (auto rgc : bb_vinfo->masks.rgc_vec)
+	if (rgc.type)
+	  control_count++;
+    }
+  else if (!bb_vinfo->lens.is_empty ())
+    {
+      gcc_assert (bb_vinfo->partial_vector_style == vect_partial_vectors_len);
+
+      for (auto rgc : bb_vinfo->lens)
+	if (rgc.type)
+	  control_count++;
+    }
+
+  return control_count;
 }
 
 /* Subroutine of vect_slp_bb.  Try to vectorize the statements for all
@@ -10625,6 +10864,7 @@ vect_slp_region (vec<basic_block> bbs, vec<data_reference_p> datarefs,
   machine_mode next_vector_mode = VOIDmode;
   targetm.vectorize.autovectorize_vector_modes (&vector_modes, false);
   unsigned int mode_i = 0;
+  bool prefer_partial_vectors_p = param_vect_bb_prefer_partial_vectors;
 
   vec_info_shared shared;
 
@@ -10633,7 +10873,7 @@ vect_slp_region (vec<basic_block> bbs, vec<data_reference_p> datarefs,
     {
       bool vectorized = false;
       bool fatal = false;
-      bb_vinfo = new _bb_vec_info (bbs, &shared);
+      bb_vinfo = new _bb_vec_info (bbs, &shared, prefer_partial_vectors_p);
 
       bool first_time_p = shared.datarefs.is_empty ();
       BB_VINFO_DATAREFS (bb_vinfo) = datarefs;
@@ -10655,6 +10895,27 @@ vect_slp_region (vec<basic_block> bbs, vec<data_reference_p> datarefs,
 
 	  bb_vinfo->shared->check_datarefs ();
 
+	  /* Costing each partial vector would be excessive for many SLP
+	     instances, because it is common to materialise identical
+	     masks/lengths for related operations.  This alternative allows
+	     costs to be shared between SLP subgraphs, but does not take into
+	     account any further savings that might be discovered during
+	     lowering.  */
+	  int subgraph_count = 0;
+	  for (slp_instance instance : BB_VINFO_SLP_INSTANCES (bb_vinfo))
+	    {
+	      if (!instance->subgraph_entries.is_empty ())
+		subgraph_count++;
+	    }
+
+	  int const control_count = vect_count_bb_slp_controls (bb_vinfo);
+	  int control_cost_per_subgraph_q = 0, control_cost_per_subgraph_r = 0;
+	  if (subgraph_count)
+	    {
+	      control_cost_per_subgraph_q = control_count / subgraph_count;
+	      control_cost_per_subgraph_r = control_count % subgraph_count;
+	    }
+
 	  bool force_clear = false;
 	  auto_vec<slp_instance> profitable_subgraphs;
 	  for (slp_instance instance : BB_VINFO_SLP_INSTANCES (bb_vinfo))
@@ -10662,12 +10923,23 @@ vect_slp_region (vec<basic_block> bbs, vec<data_reference_p> datarefs,
 	      if (instance->subgraph_entries.is_empty ())
 		continue;
 
+	      /* We cannot ascribe shared costs of partial setup to any one
+		 subgraph, but we can try to split them fairly between
+		 subgraphs.  */
+	      int per_subgraph_control_cost = control_cost_per_subgraph_q;
+	      if (control_cost_per_subgraph_r)
+		{
+		  control_cost_per_subgraph_r--;
+		  per_subgraph_control_cost++;
+		}
+
 	      dump_user_location_t saved_vect_location = vect_location;
 	      vect_location = instance->location ();
 	      if (!unlimited_cost_model (NULL)
 		  && !param_vect_allow_possibly_not_worthwhile_vectorizations
-		  && !vect_bb_vectorization_profitable_p
-			(bb_vinfo, instance->subgraph_entries, orig_loop))
+		  && !vect_bb_vectorization_profitable_p (
+		    bb_vinfo, instance->subgraph_entries, orig_loop,
+		    per_subgraph_control_cost))
 		{
 		  if (dump_enabled_p ())
 		    dump_printf_loc (MSG_MISSED_OPTIMIZATION, vect_location,
@@ -10770,6 +11042,9 @@ vect_slp_region (vec<basic_block> bbs, vec<data_reference_p> datarefs,
 	      bb_vinfo->insert_seq_on_entry (NULL,
 					     bb_vinfo->inv_pattern_def_seq);
 	    }
+
+	  if (bb_vinfo->partial_vector_style != vect_partial_vectors_none)
+	    vect_set_bb_slp_controls (bb_vinfo);
 	}
       else
 	{
@@ -10777,6 +11052,24 @@ vect_slp_region (vec<basic_block> bbs, vec<data_reference_p> datarefs,
 	    dump_printf_loc (MSG_NOTE, vect_location,
 			     "***** Analysis failed with vector mode %s\n",
 			     GET_MODE_NAME (bb_vinfo->vector_mode));
+	}
+
+      /* If we previously preferred using partial vectors to splitting a group,
+	 and at least one choice of vector type may have depended on that
+	 preference, then retry without it.
+	 ??? We could make this fallback depend on the cause of failure, but
+	 choosing different vector types can change the shape of an SLP graph
+	 such that vectorization succeeds for apparently unrelated reasons.  */
+      if (!vectorized && !fatal && prefer_partial_vectors_p
+	  && bb_vinfo->maybe_chose_partial_vector_p)
+	{
+	  if (dump_enabled_p ())
+	    dump_printf_loc (MSG_NOTE, vect_location,
+			     "***** Re-trying analysis without preference for "
+			     "partial vectors\n");
+	  prefer_partial_vectors_p = false;
+	  delete bb_vinfo;
+	  continue;
 	}
 
       if (mode_i == 0)
@@ -10825,6 +11118,7 @@ vect_slp_region (vec<basic_block> bbs, vec<data_reference_p> datarefs,
       /* Try the next biggest vector size.  */
       next_vector_mode = vector_modes[mode_i++];
       shared.used_vector_modes.empty ();
+      prefer_partial_vectors_p = param_vect_bb_prefer_partial_vectors;
       if (dump_enabled_p ())
 	dump_printf_loc (MSG_NOTE, vect_location,
 			 "***** Re-trying analysis with vector mode %s\n",
@@ -12064,7 +12358,21 @@ vectorizable_slp_permutation_1 (vec_info *vinfo, gimple_stmt_iterator *gsi,
       unpack_factor = 1;
     }
   unsigned olanes = unpack_factor * ncopies * SLP_TREE_LANES (node);
-  gcc_assert (repeating_p || multiple_p (olanes, nunits));
+
+  /* With fully-predicated BB-SLP, an external node's number of lanes can be
+     incompatible with the chosen vector width (e.g., lane packs of 3 with a
+     natural 2-lane vector type).  */
+  if (!repeating_p && !multiple_p (olanes, nunits))
+    {
+      if (dump_p)
+	dump_printf_loc (MSG_MISSED_OPTIMIZATION, vect_location,
+			 "unsupported permutation %p: vector type %T,"
+			 " nunits=" HOST_WIDE_INT_PRINT_UNSIGNED
+			 " ncopies=%" PRIu64 ", lanes=%u and unpack=%u\n",
+			 (void *) node, vectype, estimated_poly_value (nunits),
+			 ncopies, SLP_TREE_LANES (node), unpack_factor);
+      return -1;
+    }
 
   /* Compute the { { SLP operand, vector index}, lane } permutation sequence
      from the { SLP operand, scalar lane } permutation as recorded in the
@@ -12763,8 +13071,23 @@ vectorize_slp_instance_root_stmt (vec_info *vinfo, slp_tree node, slp_instance i
 	  tree root_lhs = gimple_get_lhs (instance->root_stmts[0]->stmt);
 	  if (!useless_type_conversion_p (TREE_TYPE (root_lhs),
 					  TREE_TYPE (new_def)))
-	    new_def = build1 (VIEW_CONVERT_EXPR, TREE_TYPE (root_lhs),
-			       new_def);
+	    {
+	      /* If partial vectors are preferred, a fixed-length vector can
+		 be constructed from a temporary vector of scalable type that
+		 has more lanes.  For example, in function f3 of
+		 aarch64/sve/truncated_concatenation_1.c, two casts are
+		 vectorized using VNx4SI.  BIT_FIELD_REF is needed to extract
+		 two lanes because VNx4SI cannot be reinterpreted as V2SI.  */
+	      tree vectype = TREE_TYPE (root_lhs);
+	      poly_uint64 new_def_nunits
+		= TYPE_VECTOR_SUBPARTS (TREE_TYPE (new_def));
+	      if (known_eq (TYPE_VECTOR_SUBPARTS (vectype), new_def_nunits))
+		new_def
+		  = build1 (VIEW_CONVERT_EXPR, TREE_TYPE (root_lhs), new_def);
+	      else
+		new_def = build3 (BIT_FIELD_REF, vectype, new_def,
+				  TYPE_SIZE (vectype), bitsize_zero_node);
+	    }
 	}
       else
 	{
@@ -13170,6 +13493,11 @@ vect_schedule_slp (vec_info *vinfo, vec<slp_instance> &slp_instances,
 
   if (place_only)
     return !slp_instances.is_empty ();
+
+  /* All live values have been handled.  Commit their exit-edge insertions
+     before removing scalar statements.  */
+  if (is_a <loop_vec_info> (vinfo))
+    gsi_commit_edge_inserts ();
 
   FOR_EACH_VEC_ELT (slp_instances, i, instance)
     {

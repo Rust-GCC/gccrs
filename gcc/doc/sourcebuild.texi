@@ -2746,6 +2746,12 @@ Target supports compiling @code{avx512f} instructions.
 @item avx512f_runtime
 Target supports the execution of @code{avx512f} instructions.
 
+@item avx512bw_runtime
+Target supports the execution of @code{avx512bw} instructions.
+
+@item avx512vl_runtime
+Target supports the execution of @code{avx512vl} instructions.
+
 @item avx512vp2intersect
 Target supports the execution of @code{avx512vp2intersect} instructions.
 
@@ -3140,6 +3146,9 @@ Target supports @option{-fstack-protector}.
 
 @item gas
 Target uses GNU @command{as}.
+
+@item gas_section_exclude
+Target assembler accepts the SHF_EXCLUDE section flag (@samp{e} or @samp{#exclude}).
 
 @item gc_sections
 Target supports @option{--gc-sections}.

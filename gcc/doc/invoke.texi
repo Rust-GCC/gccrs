@@ -250,7 +250,7 @@ in the following sections.
 -fnew-ttp-matching
 -fno-nonansi-builtins  -fnothrow-opt  -fno-operator-names
 -fno-optional-diags
--fno-pretty-templates  -frange-for-ext-temps  -freflection
+-fno-pretty-templates  -frange-for-ext-temps  -fno-reflection
 -fno-rtti  -fsized-deallocation
 -fstrict-enums  -fstrong-eval-order@r{[}=@var{kind}@r{]}
 -ftemplate-backtrace-limit=@var{n}
@@ -3744,8 +3744,11 @@ by default.  This option allows enabling that behavior also
 in earlier versions of the standard.
 
 @opindex freflection
+@opindex fno-reflection
 @item -freflection
-Enable experimental C++26 Reflection.
+Enable experimental C++26 Reflection.  With @option{-std=c++26}
+and above this is enabled by default, but can be turned off.  It cannot
+be enabled in older versions of the standard.
 
 @opindex fno-rtti
 @opindex frtti
@@ -14397,6 +14400,12 @@ for programs that depend on that behavior.
 This option is enabled by default on most targets.
 On AVR and MSP430, this option is completely disabled.
 
+The option is about the generic address space.  In a named address
+space where the target allows objects at address zero, such as
+@code{__seg_fs} and @code{__seg_gs} on x86, an access through a null
+pointer is not assumed to trap, and a null pointer may point to an
+object.
+
 Passes that use the dataflow information
 are enabled independently at different optimization levels.
 
@@ -16127,6 +16136,14 @@ further processing.
 Generally, options specified at link time override those
 specified at compile time, although in some cases GCC attempts to infer
 link-time options from the settings used to compile the input files.
+The exception is options that can also be set on a per-function basis,
+that is, those that the @code{optimize} function attribute can change, such
+as @option{-fwrapv}, @option{-ftrapv}, @option{-fstack-protector-all} and
+@option{-fharden-control-flow-redundancy}.  Their settings are recorded for
+each function when it is compiled with @option{-flto}, and specifying
+one of them only at link time does not affect functions that were compiled
+without it.  To apply such an option to code that is link-time optimized,
+specify it when compiling as well.
 
 If you do not specify an optimization level option @option{-O} at
 link time, then GCC uses the highest optimization level
@@ -31505,6 +31522,8 @@ Generate code for given RISC-V ISA or profile or a combination of them
 ISAs and profiles must be lower case.
 Examples include @samp{rv64i}, @samp{rv32g},
 @samp{rv32e}, @samp{rv32imaf}, @samp{rva22u64} and @samp{rva23u64}.
+Use @samp{rva20s64} or @samp{rva22s64} to target the supervisor-mode
+profile of RVA20 or RVA22, respectively.
 To combine a named profile with optional RISC-V ISA extensions,
 give the profile first and then append the extension name(s) using
 an underscore as a delimiter (e.g.@:

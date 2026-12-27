@@ -1,3 +1,85 @@
+2026-12-13  Jakub Jelinek  <jakub@redhat.com>
+
+	P4451R2
+	PR c++/129102
+	* include/bits/version.def (__cpp_lib_contracts): Bump FTM if
+	__cpp_contracts >= 202611L.
+	* include/bits/version.h: Regenerate.
+	* include/std/contracts (std::contracts::controls::_Cpp26Enforced):
+	New incomplete type.
+	(std::contracts::controls::__cpp26enforced): New extern var.
+	(std::contracts::controls::enforced): New inline constexpr var.
+	* src/c++23/std.cc.in: Export std::contracts::controls::enforced.
+
+2026-12-11  Tomasz Kamiński  <tkaminsk@redhat.com>
+
+	PR libstdc++/128657
+	* include/bits/move.h (std::swap): Separate C++11 definitions
+	that are forward declarations in <type_traits>,
+	* include/std/type_traits (std::is_move_constructible_v)
+	(std::is_move_assignable_v): Move before swap declaration,
+	as it is used there.
+	(std::swap) [__glibcxx_concepts]: Use requires clause to
+	match bits/move.h redeclaration.
+	* testsuite/20_util/is_swappable/pr128657.cc: New test.
+	* testsuite/20_util/is_swappable/pr128657_neg.cc: New test.
+
+2026-12-10  Jonathan Wakely  <jwakely@redhat.com>
+
+	* testsuite/lib/libstdc++.exp
+	(check_effective_target_openmp_backend): Add missing space
+	between each component of libgomp_flags.
+
+2026-12-10  Tomasz Kamiński  <tkaminsk@redhat.com>
+
+	Revert:
+	2026-11-13  Tomasz Kamiński  <tkaminsk@redhat.com>
+
+	* include/bits/stl_pair.h (std::get(const tuple<...>&)): Moved
+	from...
+	* include/std/tuple (std::get<_Int>): Move deleted overload for out
+	of bounds index to bits/stl_pair.h. Qualify remaining definitions.
+	* include/std/array (std::get<_Int>): Qualify definitions.
+	* include/std/complex (std::get<_Int>): Qualify definitions.
+
+2026-12-10  Jakub Jelinek  <jakub@redhat.com>
+
+	* doc/doxygen/user.cfg.in (PREDEFINED): Use __cplusplus=202611L
+	rather than __cplusplus=202603L.
+	* include/bits/version.def (stds[29]): Change from > 202603L
+	to > 202611L.
+	* include/bits/version.h: Regenerate.
+
+2026-12-09  Nathan Myers  <ncm@cantrip.org>
+
+	PR libstdc++/67922
+	* include/bits/hashtable.h (clear): Special-case sparse
+	population.
+	* testsuite/performance/23_containers/hash_clear/README: Add.
+	* testsuite/performance/23_containers/hash_clear/Makefile: Add.
+	* testsuite/performance/23_containers/hash_clear/hashbench.cc:
+	Add.
+	* testsuite/performance/23_containers/hash_clear/bench_int.cc:
+	Add.
+	* testsuite/performance/23_containers/hash_clear/bench_str.cc:
+	Add.
+	* testsuite/performance/23_containers/hash_clear/run: Add.
+
+2026-12-09  Jonathan Wakely  <jwakely@redhat.com>
+
+	* testsuite/25_algorithms/pstl/feature_test-2.cc: Require hosted
+	effective target instead of tbb_backend.
+	* testsuite/25_algorithms/pstl/feature_test-3.cc: Likewise.
+	* testsuite/25_algorithms/pstl/feature_test-5.cc: Likewise.
+	* testsuite/25_algorithms/pstl/feature_test.cc: Likewise.
+
+2026-12-09  Jakub Jelinek  <jakub@redhat.com>
+
+	* config/abi/pre/gnu.ver (CXXABI_1.3.18): Change guard condition
+	to #if defined(__powerpc64__) && defined(__LITTLE_ENDIAN__)
+	from #ifdef __powerpc__.
+	* testsuite/util/testsuite_abi.cc (check_version): Likewise.
+
 2026-12-08  John David Anglin  <danglin@gcc.gnu.org>
 
 	* testsuite/23_containers/mdspan/submdspan/selections/left_padded.cc:

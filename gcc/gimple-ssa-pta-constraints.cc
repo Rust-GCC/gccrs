@@ -22,6 +22,7 @@
 #include "system.h"
 #include "coretypes.h"
 #include "backend.h"
+#include "target.h"
 #include "rtl.h"
 #include "tree.h"
 #include "gimple.h"
@@ -320,6 +321,15 @@ process_constraint (constraint_t t)
       && lhs.var == anything_id)
     t->lhs.type = lhs.type = DEREF;
 
+  /* A store to a constant address gives NONLOCAL as the lhs, and a store
+     to a component of a null pointer gives INTEGER.  The solver does not
+     track stores to these special variables.  Let the stored value escape
+     instead, as do_ds_constraint does for a store through a pointer to
+     NONLOCAL.  */
+  if (lhs.type == SCALAR
+      && (lhs.var == nonlocal_id || lhs.var == integer_id))
+    t->lhs.var = lhs.var = escaped_id;
+
   /* ADDRESSOF on the lhs is invalid.  */
   gcc_assert (lhs.type != ADDRESSOF);
 
@@ -494,6 +504,17 @@ get_constraint_for_ptr_offset (tree ptr, tree offset,
     }
 }
 
+
+/* Return true if TYPE is a pointer into an address space where address 0
+   is valid, so that a null pointer of TYPE may point to an object.  */
+
+static bool
+points_into_zero_address_space_p (tree type)
+{
+  return (POINTER_TYPE_P (type)
+	  && targetm.addr_space.zero_address_valid
+	       (TYPE_ADDR_SPACE (TREE_TYPE (type))));
+}
 
 /* Given a COMPONENT_REF T, return the constraint_expr vector for it.
    If address_p is true the result will be taken its address of.
@@ -744,7 +765,9 @@ get_constraint_for_1 (tree t, vec<ce_s> *results, bool address_p,
      Do not do that if -fno-delete-null-pointer-checks though, because
      in that case *NULL does not fail, so it _should_ alias *anything.
      It is not worth adding a new option or renaming the existing one,
-     since this case is relatively obscure.  */
+     since this case is relatively obscure.  The same holds for a null
+     pointer into an address space where address 0 is valid: an object
+     can live there.  */
   if ((TREE_CODE (t) == INTEGER_CST
        && integer_zerop (t))
       /* The only valid CONSTRUCTORs in gimple with pointer typed
@@ -753,7 +776,8 @@ get_constraint_for_1 (tree t, vec<ce_s> *results, bool address_p,
       || (TREE_CODE (t) == CONSTRUCTOR
 	  && CONSTRUCTOR_NELTS (t) == 0))
     {
-      if (flag_delete_null_pointer_checks)
+      if (flag_delete_null_pointer_checks
+	  && !points_into_zero_address_space_p (TREE_TYPE (t)))
 	temp.var = nothing_id;
       else
 	temp.var = nonlocal_id;
@@ -3541,6 +3565,15 @@ create_variable_info_for (tree decl, const char *name, bool add_id)
 
   insert_vi_for_tree (decl, vi);
 
+  /* Any pointer into an address space where address 0 is valid may be
+     null and point to an object there.  Without
+     -fdelete-null-pointer-checks every 0 already points to nonlocal
+     memory.  */
+  if (flag_delete_null_pointer_checks
+      && TREE_CODE (decl) == SSA_NAME
+      && points_into_zero_address_space_p (TREE_TYPE (decl)))
+    make_constraint_from (vi, nonlocal_id);
+
   if (!VAR_P (decl))
     return id;
 
@@ -3815,11 +3848,13 @@ init_base_vars (void)
   rhs.type = ADDRESSOF;
   rhs.var = nonlocal_id;
   rhs.offset = 0;
-  process_constraint (new_constraint (lhs, rhs));
+  /* These do not use process_constraint, which would rewrite them to
+     ESCAPED = &NONLOCAL and ESCAPED = &ESCAPED.  */
+  constraints.safe_push (new_constraint (lhs, rhs));
   rhs.type = ADDRESSOF;
   rhs.var = escaped_id;
   rhs.offset = 0;
-  process_constraint (new_constraint (lhs, rhs));
+  constraints.safe_push (new_constraint (lhs, rhs));
 
   /* Transitively close ESCAPED_RETURN.
      ESCAPED_RETURN = ESCAPED_RETURN + UNKNOWN_OFFSET
@@ -3867,7 +3902,9 @@ init_base_vars (void)
   rhs.type = ADDRESSOF;
   rhs.var = anything_id;
   rhs.offset = 0;
-  process_constraint (new_constraint (lhs, rhs));
+  /* This does not use process_constraint, which would rewrite it to
+     ESCAPED = &ANYTHING.  */
+  constraints.safe_push (new_constraint (lhs, rhs));
 }
 
 /* Associate node with varinfo DATA.  Worker for

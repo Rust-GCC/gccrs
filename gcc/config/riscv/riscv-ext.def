@@ -1736,9 +1736,22 @@ DEFINE_RISCV_EXT (
   /* FULL_NAME.  */ "Vector absolute difference extension.",
   /* DESC.  */ "",
   /* URL.  */ ,
-  /* DEP_EXTS.  */ ({"v"}),
-  /* SUPPORTED_VERSIONS.  */ ({{0, 7}}),
+  /* DEP_EXTS.  */ ({"zve32x"}),
+  /* SUPPORTED_VERSIONS.  */ ({{0, 9}}),
   /* FLAG_GROUP.  */ zvabd,
+  /* BITMASK_GROUP_ID.  */ BITMASK_NOT_YET_ALLOCATED,
+  /* BITMASK_BIT_POSITION.  */ BITMASK_NOT_YET_ALLOCATED,
+  /* EXTRA_EXTENSION_FLAGS.  */ 0)
+
+DEFINE_RISCV_EXT (
+  /* NAME.  */ sdext,
+  /* UPPERCASE_NAME.  */ SDEXT,
+  /* FULL_NAME.  */ "External debug extension",
+  /* DESC.  */ "",
+  /* URL.  */ ,
+  /* DEP_EXTS.  */ ({"zicsr"}),
+  /* SUPPORTED_VERSIONS.  */ ({{1, 0}}),
+  /* FLAG_GROUP.  */ sd,
   /* BITMASK_GROUP_ID.  */ BITMASK_NOT_YET_ALLOCATED,
   /* BITMASK_BIT_POSITION.  */ BITMASK_NOT_YET_ALLOCATED,
   /* EXTRA_EXTENSION_FLAGS.  */ 0)
@@ -1964,6 +1977,32 @@ DEFINE_RISCV_EXT(
   /* BITMASK_BIT_POSITION*/ BITMASK_NOT_YET_ALLOCATED,
   /* EXTRA_EXTENSION_FLAGS */ 0)
 
+DEFINE_RISCV_EXT (
+  /* NAME.  */ smpmpmt,
+  /* UPPERCASE_NAME.  */ SMPMPMT,
+  /* FULL_NAME.  */ "PMP-based memory types",
+  /* DESC.  */ "",
+  /* URL.  */ ,
+  /* DEP_EXTS.  */ ({}),
+  /* SUPPORTED_VERSIONS.  */ ({{1, 0}}),
+  /* FLAG_GROUP.  */ sm,
+  /* BITMASK_GROUP_ID.  */ BITMASK_NOT_YET_ALLOCATED,
+  /* BITMASK_BIT_POSITION.  */ BITMASK_NOT_YET_ALLOCATED,
+  /* EXTRA_EXTENSION_FLAGS.  */ 0)
+
+DEFINE_RISCV_EXT (
+  /* NAME.  */ smpmpdeleg,
+  /* UPPERCASE_NAME.  */ SMPMPDELEG,
+  /* FULL_NAME.  */ "PMP delegation to supervisor mode",
+  /* DESC.  */ "",
+  /* URL.  */ ,
+  /* DEP_EXTS.  */ ({"smcsrind", "sspmp"}),
+  /* SUPPORTED_VERSIONS.  */ ({{1, 0}}),
+  /* FLAG_GROUP.  */ sm,
+  /* BITMASK_GROUP_ID.  */ BITMASK_NOT_YET_ALLOCATED,
+  /* BITMASK_BIT_POSITION.  */ BITMASK_NOT_YET_ALLOCATED,
+  /* EXTRA_EXTENSION_FLAGS.  */ 0)
+
 DEFINE_RISCV_EXT(
   /* NAME */ smrnmi,
   /* UPPERCASE_NAME */ SMRNMI,
@@ -2002,6 +2041,19 @@ DEFINE_RISCV_EXT(
   /* BITMASK_GROUP_ID */ BITMASK_NOT_YET_ALLOCATED,
   /* BITMASK_BIT_POSITION*/ BITMASK_NOT_YET_ALLOCATED,
   /* EXTRA_EXTENSION_FLAGS */ 0)
+
+DEFINE_RISCV_EXT (
+  /* NAME.  */ ss,
+  /* UPPERCASE_NAME.  */ SS,
+  /* FULL_NAME.  */ "Supervisor-level privileged architecture",
+  /* DESC.  */ "defaults to version 1.13",
+  /* URL.  */ ,
+  /* DEP_EXTS.  */ ({"zicsr"}),
+  /* SUPPORTED_VERSIONS.  */ ({{1, 13}, {1, 12}, {1, 11}}),
+  /* FLAG_GROUP.  */ ss,
+  /* BITMASK_GROUP_ID.  */ BITMASK_NOT_YET_ALLOCATED,
+  /* BITMASK_BIT_POSITION.  */ BITMASK_NOT_YET_ALLOCATED,
+  /* EXTRA_EXTENSION_FLAGS.  */ 0)
 
 DEFINE_RISCV_EXT(
   /* NAME */ ssaia,
@@ -2119,6 +2171,32 @@ DEFINE_RISCV_EXT(
   /* BITMASK_GROUP_ID */ BITMASK_NOT_YET_ALLOCATED,
   /* BITMASK_BIT_POSITION*/ BITMASK_NOT_YET_ALLOCATED,
   /* EXTRA_EXTENSION_FLAGS */ 0)
+
+DEFINE_RISCV_EXT (
+  /* NAME.  */ sspmp,
+  /* UPPERCASE_NAME.  */ SSPMP,
+  /* FULL_NAME.  */ "Supervisor-mode physical memory protection",
+  /* DESC.  */ "",
+  /* URL.  */ ,
+  /* DEP_EXTS.  */ ({"sscsrind"}),
+  /* SUPPORTED_VERSIONS.  */ ({{1, 0}}),
+  /* FLAG_GROUP.  */ ss,
+  /* BITMASK_GROUP_ID.  */ BITMASK_NOT_YET_ALLOCATED,
+  /* BITMASK_BIT_POSITION.  */ BITMASK_NOT_YET_ALLOCATED,
+  /* EXTRA_EXTENSION_FLAGS.  */ 0)
+
+DEFINE_RISCV_EXT (
+  /* NAME.  */ sspmpen,
+  /* UPPERCASE_NAME.  */ SSPMPEN,
+  /* FULL_NAME.  */ "SPMP context switching",
+  /* DESC.  */ "",
+  /* URL.  */ ,
+  /* DEP_EXTS.  */ ({"sspmp"}),
+  /* SUPPORTED_VERSIONS.  */ ({{1, 0}}),
+  /* FLAG_GROUP.  */ ss,
+  /* BITMASK_GROUP_ID.  */ BITMASK_NOT_YET_ALLOCATED,
+  /* BITMASK_BIT_POSITION.  */ BITMASK_NOT_YET_ALLOCATED,
+  /* EXTRA_EXTENSION_FLAGS.  */ 0)
 
 DEFINE_RISCV_EXT(
   /* NAME */ ssqosid,

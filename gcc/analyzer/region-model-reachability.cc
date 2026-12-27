@@ -49,7 +49,7 @@ recurse_into_children_p (const symbolic::value_node &val)
 
 reachable_regions::reachable_regions (region_model *model)
 : m_model (model), m_store (model->get_store ()),
-  m_reachable_base_regs (), m_mutable_base_regs ()
+  m_reachable_cluster_regs (), m_mutable_cluster_regs ()
 {
 }
 
@@ -92,9 +92,11 @@ reachable_regions::init_cluster (const cluster_region &cluster_reg)
 	    const initial_svalue *init_sval
 	      = as_a <const initial_svalue *> (ptr);
 	    const region *init_sval_reg = init_sval->get_region ();
-	    const region *other_cluster_reg = init_sval_reg->get_cluster_region ();
+	    const cluster_region *other_cluster_reg
+	      = init_sval_reg->get_cluster_region ();
+	    gcc_assert (other_cluster_reg);
 	    const binding_cluster *other_cluster
-	      = m_store->get_cluster (other_cluster_reg);
+	      = m_store->get_cluster (*other_cluster_reg);
 	    if (other_cluster == nullptr
 		|| !other_cluster->touched_p ())
 	      add (&cluster_reg, true);
@@ -125,20 +127,20 @@ reachable_regions::add (const region *reg, bool is_mutable)
 
   /* Bail out if this cluster is already in the sets at the IS_MUTABLE
      level of mutability.  */
-  if (!is_mutable && m_reachable_base_regs.contains (cluster_reg))
+  if (!is_mutable && m_reachable_cluster_regs.contains (cluster_reg))
     return;
-  m_reachable_base_regs.add (cluster_reg);
+  m_reachable_cluster_regs.add (cluster_reg);
 
   if (is_mutable)
     {
-      if (m_mutable_base_regs.contains (cluster_reg))
+      if (m_mutable_cluster_regs.contains (cluster_reg))
 	return;
       else
-	m_mutable_base_regs.add (cluster_reg);
+	m_mutable_cluster_regs.add (cluster_reg);
     }
 
   /* Add values within the cluster.  If any are pointers, add the pointee.  */
-  if (binding_cluster *bind_cluster = m_store->get_cluster (cluster_reg))
+  if (binding_cluster *bind_cluster = m_store->get_cluster (*cluster_reg))
     {
       bind_cluster->for_each_value
 	([] (const symbolic::value_node &val,
@@ -281,17 +283,19 @@ void
 reachable_regions::mark_escaped_clusters (region_model_context *ctxt)
 {
   auto_vec<const function_region *> escaped_fn_regs
-    (m_mutable_base_regs.elements ());
-  for (hash_set<const region *>::iterator iter = m_mutable_base_regs.begin ();
-       iter != m_mutable_base_regs.end (); ++iter)
+    (m_mutable_cluster_regs.elements ());
+  for (hash_set<const cluster_region *>::iterator iter
+	 = m_mutable_cluster_regs.begin ();
+       iter != m_mutable_cluster_regs.end (); ++iter)
     {
-      const region *base_reg = *iter;
-      m_store->mark_as_escaped (base_reg,
+      const cluster_region *cluster_reg = *iter;
+      m_store->mark_as_escaped (cluster_reg,
 				m_model->get_baseline_state ());
 
       /* If we have a function that's escaped, potentially add
 	 it to the worklist.  */
-      if (const function_region *fn_reg = base_reg->dyn_cast_function_region ())
+      if (const function_region *fn_reg
+	    = cluster_reg->dyn_cast_function_region ())
 	escaped_fn_regs.quick_push (fn_reg);
     }
   if (ctxt)
@@ -335,11 +339,11 @@ reachable_regions::dump_to_pp (pretty_printer *pp) const
 {
   pp_string (pp, "reachable clusters: ");
   pp_newline (pp);
-  dump_set (m_reachable_base_regs, pp);
+  dump_set (m_reachable_cluster_regs, pp);
 
   pp_string (pp, "mutable clusters: ");
   pp_newline (pp);
-  dump_set (m_mutable_base_regs, pp);
+  dump_set (m_mutable_cluster_regs, pp);
 
   pp_string (pp, "reachable svals: ");
   pp_newline (pp);

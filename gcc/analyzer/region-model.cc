@@ -1987,7 +1987,7 @@ public:
 		region_model_context *ctxt) const final override
   {
     /* Allocate an exception and set it as the current exception.  */
-    const region *exception_reg
+    const cluster_region *exception_reg
       = model->get_or_create_region_for_heap_alloc
 	  (nullptr, /* We don't know the size of the region.  */
 	   ctxt);
@@ -2676,13 +2676,13 @@ region_model::handle_unrecognized_call (const gcall &call,
 
   /* Purge dynamic extents from any regions that have escaped mutably:
      realloc could have been called on them.  */
-  for (hash_set<const region *>::iterator
-	 iter = reachable_regs.begin_mutable_base_regs ();
-       iter != reachable_regs.end_mutable_base_regs ();
+  for (hash_set<const cluster_region *>::iterator
+	 iter = reachable_regs.begin_mutable_cluster_regs ();
+       iter != reachable_regs.end_mutable_cluster_regs ();
        ++iter)
     {
-      const region *base_reg = (*iter);
-      unset_dynamic_extents (base_reg);
+      const cluster_region *cluster_reg = (*iter);
+      unset_dynamic_extents (cluster_reg);
     }
 }
 
@@ -3161,14 +3161,14 @@ region_model::get_bit_contents (const cluster_region &cluster_reg) const
   return get_store ()->get_bit_contents (cluster_reg, get_baseline_state ());
 }
 
-/* Set the bit_contents of BASE_REG.
+/* Set the bit_contents of CLUSTER_REG.
    No access checking or alias-handling is performed.  */
 
 void
-region_model::set_bit_contents_raw (const region &base_reg,
+region_model::set_bit_contents_raw (const cluster_region &cluster_reg,
 				    const symbolic::bit_contents &new_bc)
 {
-  return get_store ()->set_bit_contents_raw (base_reg, new_bc, *this);
+  return get_store ()->set_bit_contents_raw (cluster_reg, new_bc, *this);
 }
 
 /* Return false if REG does not exist, true if it may do.
@@ -4426,15 +4426,15 @@ region_model::mark_region_as_unknown (const region *reg,
   m_store.mark_region_as_unknown (reg, uncertainty, *this);
 }
 
-/* Conjure a new new bit_contents for the effect of STMT on BASE_REG
+/* Conjure a new new bit_contents for the effect of STMT on CLUSTER_REG
    and update the region in the store accordingly.  */
 
 void
-region_model::mark_region_as_conjured (const region &base_reg,
+region_model::mark_region_as_conjured (const cluster_region &cluster_reg,
 				       const gimple &stmt,
 				       region_model_context *ctxt)
 {
-  m_store.mark_region_as_conjured (base_reg,
+  m_store.mark_region_as_conjured (cluster_reg,
 				   get_baseline_state (),
 				   stmt,
 				   conjured_purge (this, ctxt));
@@ -6088,7 +6088,8 @@ region_model::on_top_level_param (tree param,
       const svalue *init_ptr_sval
 	= m_mgr->get_or_create_initial_value (param_reg);
       const region *pointee_reg = m_mgr->get_symbolic_region (init_ptr_sval);
-      m_store.mark_as_escaped (pointee_reg, get_baseline_state ());
+      m_store.mark_as_escaped (pointee_reg->get_cluster_region (),
+			       get_baseline_state ());
       if (nonnull)
 	{
 	  const svalue *null_ptr_sval
@@ -6772,11 +6773,11 @@ region_model::check_dynamic_size_for_floats (const svalue *size_in_bytes,
    Optionally (update_state_machine) transitions the pointer pointing to the
    heap_allocated_region from start to assumed non-null.  */
 
-const region *
+const cluster_region *
 region_model::get_or_create_region_for_heap_alloc (const svalue *size_in_bytes,
-       region_model_context *ctxt,
-       bool update_state_machine,
-       const call_details *cd)
+						   region_model_context *ctxt,
+						   bool update_state_machine,
+						   const call_details *cd)
 {
   /* Determine which regions are referenced in this region_model, so that
      we can reuse an existing heap_allocated_region if it's not in use on
@@ -6793,7 +6794,7 @@ region_model::get_or_create_region_for_heap_alloc (const svalue *size_in_bytes,
 	bitmap_set_bit (base_regs_in_use, base_reg->get_id ());
       }
 
-  const region *reg
+  const cluster_region *reg
     = m_mgr->get_or_create_region_for_heap_alloc (base_regs_in_use);
   if (size_in_bytes)
     if (compat_types_p (size_in_bytes->get_type (), size_type_node))
@@ -6843,11 +6844,11 @@ region_model::get_referenced_base_regions (auto_bitmap &out_ids) const
    current frame.
    Use CTXT to complain about tainted sizes.  */
 
-const region *
+const cluster_region *
 region_model::create_region_for_alloca (const svalue *size_in_bytes,
 					region_model_context *ctxt)
 {
-  const region *reg = m_mgr->create_region_for_alloca (m_current_frame);
+  const cluster_region *reg = m_mgr->create_region_for_alloca (m_current_frame);
   if (compat_types_p (size_in_bytes->get_type (), size_type_node))
     set_dynamic_extents (reg, size_in_bytes, ctxt);
   return reg;

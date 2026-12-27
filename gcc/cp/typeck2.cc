@@ -659,13 +659,27 @@ build_disable_temp_cleanup (tree f)
   tree i = boolean_false_node;
   if (TREE_CODE (f) == TREE_LIST)
     {
-      /* To disable a build_vec_init cleanup, set
-	 iterator = maxindex.  */
+      /* build_vec_init cleanup, do the assignment it specified.  */
       d = TREE_PURPOSE (f);
       i = TREE_VALUE (f);
       ggc_free (f);
     }
   return build2 (MODIFY_EXPR, TREE_TYPE (d), d, i);
+}
+
+/* Disable and forget the cleanups added to FLAGS after LEN.  */
+
+static void
+disable_temp_cleanups_since (vec<tree,va_gc> **flags, unsigned len)
+{
+  if (!*flags)
+    return;
+
+  unsigned n = vec_safe_length (*flags);
+  for (unsigned i = len; i < n; ++i)
+    finish_expr_stmt (build_disable_temp_cleanup ((**flags)[i]));
+
+  (*flags)->truncate (len);
 }
 
 /* The recursive part of split_nonconstant_init.  DEST is an lvalue
@@ -685,6 +699,7 @@ split_nonconstant_init_1 (tree dest, tree init, bool last,
   bool complete_p = true;
   HOST_WIDE_INT num_split_elts = 0;
   tree last_split_elt = NULL_TREE;
+  unsigned cleanup_start = vec_safe_length (*flags);
 
   switch (TREE_CODE (type))
     {
@@ -906,10 +921,23 @@ split_nonconstant_init_1 (tree dest, tree init, bool last,
 
   /* We didn't split out anything.  */
   if (num_split_elts == 0)
-    return false;
+    {
+      /* When the object at the current recursion level cannot be fully
+	 split out, disable the cleanups for subobjects newly introduced at
+	 that level, preventing them from escaping to an outer level and
+	 overlapping with the cleanup for the enclosing object.  */
+      disable_temp_cleanups_since (flags, cleanup_start);
+      return false;
+    }
 
-  return complete_p && complete_ctor_at_level_p (TREE_TYPE (init),
-						 num_split_elts, inner_type);
+  complete_p = (complete_p
+		&& complete_ctor_at_level_p (TREE_TYPE (init), num_split_elts,
+					     inner_type));
+  if (!complete_p)
+    /* Likewise.  */
+    disable_temp_cleanups_since (flags, cleanup_start);
+
+  return complete_p;
 }
 
 /* A subroutine of store_init_value.  Splits non-constant static
@@ -1072,12 +1100,9 @@ store_init_value (tree decl, tree init, vec<tree, va_gc>** cleanups, int flags)
 	  || (DECL_IN_AGGR_P (decl)
 	      && DECL_INITIALIZED_IN_CLASS_P (decl)))
 	{
-	  /* As in massage_init_elt, do not fold a CONSTRUCTOR in a template
-	     it has already been folded c++/126811.  */
-	  if (!(processing_template_decl && TREE_CODE (value) == CONSTRUCTOR))
-	    value = fold_non_dependent_expr (value, tf_warning_or_error,
-					     /*manifestly_const_eval=*/true,
-					     decl);
+	  value = fold_non_dependent_expr (value, tf_warning_or_error,
+					   /*manifestly_const_eval=*/true,
+					   decl);
 	  if (value == error_mark_node)
 	    ;
 	  /* Diagnose a non-constant initializer for constexpr variable or
@@ -1126,11 +1151,15 @@ store_init_value (tree decl, tree init, vec<tree, va_gc>** cleanups, int flags)
     }
   /* Don't fold initializers of automatic variables in constexpr functions,
      that might fold away something that needs to be diagnosed at constexpr
-     evaluation time.  */
-  if (!current_function_decl
-      || !maybe_constexpr_fn (current_function_decl)
-      || TREE_STATIC (decl))
-    value = cp_fully_fold_init (value);
+     evaluation time, and don't fold initializers of constexpr variables
+     because they have already been constant-evaluated and we don't want the
+     "uses a consteval-only value" error because the initializer is an MCE
+     context.  */
+  if ((!current_function_decl
+       || !maybe_constexpr_fn (current_function_decl)
+       || TREE_STATIC (decl))
+      && !DECL_DECLARED_CONSTEXPR_P (decl))
+    value = cp_fully_fold_init (value, decl);
 
   /* Handle aggregate NSDMI in non-constant initializers, too.  */
   value = replace_placeholders (value, decl);
@@ -1140,16 +1169,16 @@ store_init_value (tree decl, tree init, vec<tree, va_gc>** cleanups, int flags)
   value = braced_lists_to_strings (type, value);
 
   /* Detect stuff like 'info r = ^^int;' outside a manifestly
-     constant-evaluated context.  */
-  if (flag_reflection
-      && !processing_template_decl
+     constant-evaluated context.  Also detect 'auto p = &consteval_fn'.  */
+  if (!processing_template_decl
+      && value != error_mark_node
       && !DECL_DECLARED_CONSTEXPR_P (decl))
     {
       const bool mce_p
 	= (decl_maybe_constant_var_p (decl)
 	   || (TREE_STATIC (decl)
 	       && DECL_INITIALIZED_BY_CONSTANT_EXPRESSION_P (decl)));
-      bool bad = check_out_of_consteval_use (value, /*complain=*/false);
+      bool bad = check_out_of_consteval_use (value, decl);
       /* A non-constexpr variable at namespace scope with a constant
 	 initializer has constant initialization, so we check the folded
 	 value not to wrongly reject "int e = (^^int, 42);".  For non-static
@@ -1163,16 +1192,9 @@ store_init_value (tree decl, tree init, vec<tree, va_gc>** cleanups, int flags)
 	 have escalated and so we may find ourselves in an immediate
 	 context now.  */
       if (!bad && !mce_p && value != init)
-	bad = check_out_of_consteval_use (init, /*complain=*/false);
+	bad = check_out_of_consteval_use (init, decl);
       if (bad)
-	{
-	  auto_diagnostic_group d;
-	  error_at (DECL_SOURCE_LOCATION (decl),
-		    "%qD is initialized with a consteval-only value but is "
-		    "not declared %<constexpr%>", decl);
-	  inform (DECL_SOURCE_LOCATION (decl), "add %<constexpr%>");
-	  value = error_mark_node;
-	}
+	value = error_mark_node;
     }
 
   /* A COMPOUND_LITERAL_P CONSTRUCTOR is the syntactic form; by the time we get
@@ -1815,16 +1837,11 @@ massage_init_elt (tree type, tree init, int nested, int flags,
     new_flags |= LOOKUP_AGGREGATE_PAREN_INIT;
   init = digest_init_r (type, init, nested ? 2 : 1, new_flags, complain);
   /* When we defer constant folding within a statement, we may want to
-     defer this folding as well.  Don't call this on CONSTRUCTORs in
-     a template because their elements have already been folded, and
-     we must avoid folding the result of get_nsdmi.  */
-  if (!(processing_template_decl && TREE_CODE (init) == CONSTRUCTOR))
-    {
-      tree t = fold_non_dependent_init (init, complain);
-      if (TREE_CONSTANT (t))
-	init = t;
-      set_target_expr_eliding (init);
-    }
+     defer this folding as well.  */
+  tree t = fold_non_dependent_init (init, complain);
+  if (TREE_CONSTANT (t))
+    init = t;
+  set_target_expr_eliding (init);
   return init;
 }
 

@@ -1,5 +1,4 @@
 // { dg-do compile { target c++26 } }
-// { dg-additional-options "-freflection" }
 // Test that we properly detect compounded consteval-only types.
 
 using info = decltype(^^int);
@@ -49,7 +48,7 @@ constexpr G g;
 struct H {
   info (*fp)();
 };
-constexpr H h{foo};	// { dg-bogus "returns address" "" { xfail *-*-* } }
+constexpr H h{foo};	// { dg-bogus "returns address" }
 
 union U {
   int n;
