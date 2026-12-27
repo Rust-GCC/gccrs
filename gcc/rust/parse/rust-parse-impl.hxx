@@ -2638,10 +2638,6 @@ Parser<ManagedTokenSource>::parse_where_clause ()
    * so won't be here */
   std::vector<std::unique_ptr<AST::WhereClauseItem>> where_clause_items;
 
-  std::vector<AST::LifetimeParam> for_lifetimes;
-  if (lexer.peek_token ()->get_id () == FOR)
-    for_lifetimes = parse_for_lifetimes ();
-
   /* HACK: where clauses end with a right curly or semicolon or equals in all
    * uses currently */
   const_TokenPtr t = lexer.peek_token ();
@@ -2649,7 +2645,7 @@ Parser<ManagedTokenSource>::parse_where_clause ()
 	 && t->get_id () != EQUAL)
     {
       std::unique_ptr<AST::WhereClauseItem> where_clause_item
-	= parse_where_clause_item (for_lifetimes);
+	= parse_where_clause_item ();
 
       if (where_clause_item == nullptr)
 	{
@@ -2677,8 +2673,7 @@ Parser<ManagedTokenSource>::parse_where_clause ()
  * commas. */
 template <typename ManagedTokenSource>
 std::unique_ptr<AST::WhereClauseItem>
-Parser<ManagedTokenSource>::parse_where_clause_item (
-  const std::vector<AST::LifetimeParam> &outer_for_lifetimes)
+Parser<ManagedTokenSource>::parse_where_clause_item ()
 {
   // shitty cheat way of determining lifetime or type bound - test for
   // lifetime
@@ -2687,7 +2682,7 @@ Parser<ManagedTokenSource>::parse_where_clause_item (
   if (t->get_id () == LIFETIME)
     return parse_lifetime_where_clause_item ();
   else
-    return parse_type_bound_where_clause_item (outer_for_lifetimes);
+    return parse_type_bound_where_clause_item ();
 }
 
 // Parses a lifetime where clause item.
@@ -2722,10 +2717,11 @@ Parser<ManagedTokenSource>::parse_lifetime_where_clause_item ()
 // Parses a type bound where clause item.
 template <typename ManagedTokenSource>
 std::unique_ptr<AST::TypeBoundWhereClauseItem>
-Parser<ManagedTokenSource>::parse_type_bound_where_clause_item (
-  const std::vector<AST::LifetimeParam> &outer_for_lifetimes)
+Parser<ManagedTokenSource>::parse_type_bound_where_clause_item ()
 {
-  std::vector<AST::LifetimeParam> for_lifetimes = outer_for_lifetimes;
+  std::vector<AST::LifetimeParam> for_lifetimes;
+  if (lexer.peek_token ()->get_id () == FOR)
+    for_lifetimes = parse_for_lifetimes ();
 
   std::unique_ptr<AST::Type> type = parse_type ();
   if (type == nullptr)
