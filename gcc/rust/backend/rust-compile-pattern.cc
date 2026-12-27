@@ -1105,13 +1105,18 @@ CompilePatternBindings::visit (HIR::AltPattern &pattern)
   auto &nr_ctx = Resolver2_0::FinalizedNameResolutionContext::get ();
   std::map<HirId, tree> merged;
 
+  // Go from the last alternative to the first, so that each one can fall
+  // back on the alternatives after it.
   auto &alts = pattern.get_alts ();
   for (auto it = alts.rbegin (); it != alts.rend (); ++it)
     {
+      // Compile this alternative alone and collect the bindings it made.
       ctx->push_pattern_binding_log ();
       CompilePatternBindings::Compile (**it, match_scrutinee_expr, ctx);
       auto bound = ctx->pop_pattern_binding_log ();
 
+      // The last alternative needs no check, it is the one that matched if
+      // none of the earlier ones did.
       tree check = NULL_TREE;
       if (it != alts.rbegin ())
 	check
@@ -1123,6 +1128,8 @@ CompilePatternBindings::visit (HIR::AltPattern &pattern)
 	  bool ok = ctx->lookup_pattern_binding (id, &value);
 	  rust_assert (ok);
 
+	  // Switch to the id of the same variable in the first alternative,
+	  // the arm refers to that one.
 	  auto node = ctx->get_mappings ().lookup_hir_to_node (id);
 	  if (node)
 	    if (auto def
@@ -1130,6 +1137,8 @@ CompilePatternBindings::visit (HIR::AltPattern &pattern)
 	      if (auto def_id = ctx->get_mappings ().lookup_node_to_hir (*def))
 		id = *def_id;
 
+	  // Use the value from this alternative if it matches, otherwise the
+	  // one from the alternatives after it.
 	  auto later = merged.find (id);
 	  if (check != NULL_TREE && later != merged.end ())
 	    value = build3_loc (pattern.get_locus (), COND_EXPR,
