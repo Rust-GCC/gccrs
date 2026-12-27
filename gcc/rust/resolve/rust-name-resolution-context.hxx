@@ -291,6 +291,7 @@ NameResolutionContext::resolve_segments (
        *
        */
       bool searched_prelude = false;
+      bool searched_extern_prelude = false;
       while (true)
 	{
 	  if (is_start (iterator, segments)
@@ -369,6 +370,16 @@ NameResolutionContext::resolve_segments (
 	    {
 	      searched_prelude = true;
 	      current_node = &stack.lang_prelude;
+	      continue;
+	    }
+
+	  // This allows the condition to search extern crate such as `core`
+	  // in core::ops::Deref
+	  if (searched_prelude && !searched_extern_prelude
+	      && is_start (iterator, segments))
+	    {
+	      searched_extern_prelude = true;
+	      current_node = &stack.extern_prelude;
 	      continue;
 	    }
 
