@@ -919,7 +919,16 @@ HIRCompileBase::compile_function (
 		      end_location);
   ctx->push_block (body_scope_block);
 
-  compile_function_body (fndecl, *function_body, tyret);
+  // the body of drop_in_place is a placeholder for the drop glue of its
+  // pointee, which only the compiler can generate, like build_drop_shim in
+  // rustc
+  // https://github.com/rust-lang/rust/blob/1.49.0/compiler/rustc_mir/src/shim.rs#L132
+  auto drop_in_place_id
+    = ctx->get_mappings ().lookup_lang_item (LangItem::Kind::DROP_IN_PLACE);
+  if (drop_in_place_id == fntype->get_id ())
+    CompileDrop (ctx).compile_drop_in_place (param_vars, *fntype, locus);
+  else
+    compile_function_body (fndecl, *function_body, tyret);
 
   tree body_cleanup = CompileDrop (ctx).build_current_scope_drop_cleanup ();
   tree body_bind_tree
