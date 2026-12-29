@@ -1086,7 +1086,7 @@ TyTyResolveCompile::create_dyn_obj_record (const TyTy::DynamicObjectType &type)
 
   std::vector<Backend::typed_identifier> vtable_fields;
 
-  // drop_in_place is not implemented yet!
+  // always null for now, see the FIXME where the vtable is built
   vtable_fields.emplace_back ("__drop_in_place", voidptr_ty, locus);
   vtable_fields.emplace_back ("__size", size_type_node, locus);
   vtable_fields.emplace_back ("__align", size_type_node, locus);

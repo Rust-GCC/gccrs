@@ -216,7 +216,7 @@ HIRCompileBase::coerce_to_dyn_object (tree compiled_ref, TyTy::BaseType *actual,
   else
     {
       tree compiled_ref_ty = TREE_TYPE (compiled_ref);
-      // drop_in_place is not implemented yet!
+      // FIXME: point this to the drop_in_place of the type
       tree drop_in_place = null_pointer_node;
       tree size = TYPE_SIZE_UNIT (compiled_ref_ty);
       tree align
