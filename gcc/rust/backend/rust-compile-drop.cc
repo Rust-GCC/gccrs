@@ -31,6 +31,67 @@
 namespace Rust {
 namespace Compile {
 
+namespace {
+
+// Compiling a generic function binds its parameters in the type context. A drop
+// can need the same function again for another type while that is going on, so
+// unbind them for the inner one and put them back afterwards.
+class GenericParamsGuard
+{
+public:
+  GenericParamsGuard (Resolver::TypeCheckContext &tyctx, TyTy::FnType &fn_type)
+    : tyctx (tyctx)
+  {
+    for (auto &param : fn_type.get_substs ())
+      {
+	HirId ref = param.get_param_ty ()->get_ref ();
+	TyTy::BaseType *type = nullptr;
+	if (tyctx.lookup_type (ref, &type))
+	  {
+	    previous.emplace_back (ref, type);
+	    tyctx.insert_implicit_type (ref, param.get_param_ty ());
+	  }
+      }
+  }
+
+  ~GenericParamsGuard ()
+  {
+    for (auto &param : previous)
+      tyctx.insert_implicit_type (param.first, param.second);
+  }
+
+private:
+  Resolver::TypeCheckContext &tyctx;
+  std::vector<std::pair<HirId, TyTy::BaseType *>> previous;
+};
+
+// ARG with its own entry in the type context. The type of a field can keep the
+// ref of the parameter it replaced, which may mean another type by now.
+TyTy::BaseType *
+with_own_ref (Resolver::TypeCheckContext &tyctx, TyTy::BaseType *arg)
+{
+  // what was inferred is only recorded in the type context
+  if (arg->is<TyTy::InferType> ())
+    arg = TyTy::TyVar (arg->get_ref ()).get_tyty ();
+
+  TyTy::BaseType *copy = arg->destructure ()->clone ();
+  copy->set_ref (Analysis::Mappings::get ().get_next_hir_id ());
+  tyctx.insert_implicit_type (copy->get_ref (), copy);
+  return copy;
+}
+
+TyTy::FnType *
+substitute (TyTy::FnType &fn_type, std::vector<TyTy::SubstitutionArg> args,
+	    location_t locus)
+{
+  TyTy::SubstitutionArgumentMappings mappings (
+    std::move (args), {}, fn_type.get_substitution_arguments ().get_regions (),
+    locus);
+  return fn_type.handle_substitions (mappings);
+}
+
+} // namespace
+
 CompileDrop::CompileDrop (Context *ctx) : ctx (ctx) {}
 
 bool
@@ -81,6 +142,33 @@ CompileDrop::compile_drop_call (Bvariable *var, TyTy::BaseType *ty,
   rust_assert (candidate.ty->get_kind () == TyTy::TypeKind::FNDEF);
 
   auto *fn_type = static_cast<TyTy::FnType *> (candidate.ty);
+  GenericParamsGuard guard (*ctx->get_tyctx (), *fn_type);
+  if (fn_type->has_substitutions_defined ())
+    {
+      // a Drop impl always covers the whole generic type, so each of its
+      // parameters is one of the arguments of the type
+      auto self = fn_type->get_self_type ()->as<TyTy::ReferenceType> ();
+      auto &params = self->get_base ()->get_subst_argument_mappings ();
+      auto &args = ty->get_subst_argument_mappings ();
+      rust_assert (params.size () == args.size ());
+
+      std::vector<TyTy::SubstitutionArg> mappings;
+      for (auto &impl_param : fn_type->get_substs ())
+	{
+	  for (size_t i = 0; i < params.size (); i++)
+	    {
+	      auto param = params.get_mappings ().at (i).get_tyty ();
+	      if (param->get_name () == impl_param.get_param_ty ()->get_name ())
+		mappings.emplace_back (
+		  &impl_param,
+		  with_own_ref (*ctx->get_tyctx (),
+				args.get_mappings ().at (i).get_tyty ()));
+	    }
+	}
+      rust_assert (mappings.size () == fn_type->get_num_substitutions ());
+      fn_type = substitute (*fn_type, std::move (mappings), locus);
+    }
+
   tree fn_addr
     = CompileInherentImplItem::Compile (candidate.item.impl.impl_item, ctx,
 					fn_type, locus);
