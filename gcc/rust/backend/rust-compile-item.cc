@@ -158,6 +158,7 @@ CompileItem::visit (HIR::ConstantItem &constant)
   Resolver::CanonicalPath canonical_path
     = nr_ctx.to_canonical_path (mappings.get_nodeid (),
 				Resolver2_0::Namespace::Values);
+  gcc::optional<Resolver::ParamBindingsGuard> bindings;
   if (constant_type->is<const TyTy::FnType> ())
     {
       if (concrete == nullptr)
@@ -166,7 +167,7 @@ CompileItem::visit (HIR::ConstantItem &constant)
       rust_assert (concrete->get_kind () == TyTy::TypeKind::FNDEF);
       TyTy::FnType *concrete_fnty = static_cast<TyTy::FnType *> (concrete);
 
-      concrete_fnty->override_context ();
+      bindings.emplace (*concrete_fnty);
       constant_type = expr_type = concrete_fnty->get_return_type ();
     }
 
@@ -267,11 +268,7 @@ CompileItem::visit (HIR::Function &function)
       return;
     }
 
-  if (fntype->has_substitutions_defined ())
-    {
-      // override the Hir Lookups for the substituions in this context
-      fntype->override_context ();
-    }
+  Resolver::ParamBindingsGuard bindings (*fntype);
 
   if (function.get_qualifiers ().is_const ())
     ctx->push_const_context ();

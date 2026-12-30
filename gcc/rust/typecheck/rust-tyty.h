@@ -296,10 +296,14 @@ public:
   bool needs_generic_substitutions () const;
   const SubstitutionArgumentMappings &get_subst_argument_mappings () const;
 
+  // Tells apart the instances of a generic type or function, including by the
+  // parameters that are not part of its fields or signature
+  std::string instance_string () const;
+
   std::string mangle_string () const
   {
-    return TypeKindFormat::to_string (get_kind ()) + ":" + as_string () + ":"
-	   + mappings_str () + ":" + bounds_as_string ();
+    return TypeKindFormat::to_string (get_kind ()) + ":" + instance_string ()
+	   + ":" + mappings_str () + ":" + bounds_as_string ();
   }
 
   /* Returns a pointer to a clone of this. The caller is responsible for

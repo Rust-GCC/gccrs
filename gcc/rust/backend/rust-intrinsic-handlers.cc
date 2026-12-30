@@ -74,6 +74,7 @@ Intrinsic::compile (Context *ctx, TyTy::FnType *fntype, location_t loc)
     return *cached;
 
   // Otherwise compile the fntype
+  Resolver::ParamBindingsGuard bindings (*fntype);
   ictx.compile_intrinsic_function ();
 
   // Compile its given parameters and type parameters properly
@@ -115,13 +116,6 @@ is_basic_integer_type (TyTy::BaseType *type)
     }
 }
 
-void
-IntrinsicCtx::maybe_override_ctx ()
-{
-  if (fntype.has_substitutions_defined ())
-    fntype.override_context ();
-}
-
 static bool
 check_for_basic_integer_type (const std::string &intrinsic_str,
 			      location_t locus, TyTy::BaseType *type)
@@ -156,8 +150,6 @@ IntrinsicCtx::check_for_cached_intrinsic ()
 void
 IntrinsicCtx::compile_intrinsic_function ()
 {
-  maybe_override_ctx ();
-
   const Resolver::CanonicalPath &canonical_path = fntype.get_ident ().path;
 
   tree compiled_fn_type = TyTyResolveCompile::compile (&ctx, &fntype);

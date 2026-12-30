@@ -797,6 +797,49 @@ BaseType::monomorphized_clone () const
   return nullptr;
 }
 
+static std::string
+generic_args_instance_string (const SubstitutionRef &generic)
+{
+  std::string buffer;
+  for (auto &sub : generic.get_substs ())
+    buffer += "," + sub.get_param_ty ()->destructure ()->instance_string ();
+  return buffer;
+}
+
+std::string
+BaseType::instance_string () const
+{
+  std::string buffer = as_string ();
+
+  if (auto fn = try_as<const FnType> ())
+    buffer += generic_args_instance_string (*fn);
+  else if (auto closure = try_as<const ClosureType> ())
+    buffer += generic_args_instance_string (*closure);
+  else if (auto adt = try_as<const ADTType> ())
+    {
+      // two modules can have a type with the same name
+      buffer += "," + adt->get_ident ().path.get ();
+      buffer += generic_args_instance_string (*adt);
+    }
+  else if (auto tuple = try_as<const TupleType> ())
+    {
+      for (auto &field : tuple->get_fields ())
+	buffer += "," + field.get_tyty ()->destructure ()->instance_string ();
+    }
+  else if (auto ref = try_as<const ReferenceType> ())
+    buffer += "," + ref->get_base ()->destructure ()->instance_string ();
+  else if (auto ptr = try_as<const PointerType> ())
+    buffer += "," + ptr->get_base ()->destructure ()->instance_string ();
+  else if (auto slice = try_as<const SliceType> ())
+    buffer
+      += "," + slice->get_element_type ()->destructure ()->instance_string ();
+  else if (auto array = try_as<const ArrayType> ())
+    buffer
+      += "," + array->get_element_type ()->destructure ()->instance_string ();
+
+  return buffer;
+}
+
 std::string
 BaseType::mappings_str () const
 {

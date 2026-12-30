@@ -186,14 +186,19 @@ public:
     auto id = ref->get_ty_ref ();
     auto dId = ref->get_id ();
 
-    rust_assert (compiled_fn_map.find (id) == compiled_fn_map.end ());
-    compiled_fn_map[id] = fn;
+    // a call inside a generic fn has one type for all the instances of that fn,
+    // so its id does not tell them apart
+    if (!ref->has_substitutions_defined ())
+      {
+	rust_assert (compiled_fn_map.find (id) == compiled_fn_map.end ());
+	compiled_fn_map[id] = fn;
+      }
 
     auto it = mono_fns.find (dId);
     if (it == mono_fns.end ())
       mono_fns[dId] = {};
 
-    mono_fns[dId].emplace_back (ref, fn);
+    mono_fns[dId].push_back ({ref, ref->instance_string (), fn});
   }
 
   void insert_closure_decl (const TyTy::ClosureType *ref, tree fn)
@@ -203,7 +208,7 @@ public:
     if (it == mono_closure_fns.end ())
       mono_closure_fns[dId] = {};
 
-    mono_closure_fns[dId].emplace_back (ref, fn);
+    mono_closure_fns[dId].push_back ({ref, ref->instance_string (), fn});
   }
 
   tree lookup_closure_decl (const TyTy::ClosureType *ref)
@@ -215,11 +220,8 @@ public:
 
     for (auto &i : it->second)
       {
-	const TyTy::ClosureType *t = i.first;
-	tree fn = i.second;
-
-	if (ref->is_equal (*t))
-	  return fn;
+	if (ref->is_equal (*i.type) && ref->instance_string () == i.name)
+	  return i.fndecl;
       }
 
     return error_mark_node;
@@ -240,10 +242,9 @@ public:
 
 	for (auto &e : mono_fns[dId])
 	  {
-	    const TyTy::BaseType *r = e.first;
-	    tree f = e.second;
+	    tree f = e.fndecl;
 
-	    if (ref->is_equal (*r))
+	    if (ref->is_equal (*e.type) && ref->instance_string () == e.name)
 	      {
 		*fn = f;
 		return true;
@@ -568,10 +569,17 @@ private:
   std::vector<::Bvariable *> loop_value_stack;
   std::vector<tree> loop_begin_labels;
   std::vector<tree> loop_end_labels;
-  std::map<DefId, std::vector<std::pair<const TyTy::BaseType *, tree>>>
-    mono_fns;
-  std::map<DefId, std::vector<std::pair<const TyTy::ClosureType *, tree>>>
-    mono_closure_fns;
+  // The type can refer to the parameters of the generic fn that contains the
+  // call, which mean something else in its next instance. The name is what it
+  // was when the fn was compiled.
+  struct MonoFn
+  {
+    const TyTy::BaseType *type;
+    std::string name;
+    tree fndecl;
+  };
+  std::map<DefId, std::vector<MonoFn>> mono_fns;
+  std::map<DefId, std::vector<MonoFn>> mono_closure_fns;
   std::map<HirId, tree> implicit_pattern_bindings;
   std::vector<std::vector<HirId>> pattern_binding_logs;
   std::map<hashval_t, tree> main_variants;
