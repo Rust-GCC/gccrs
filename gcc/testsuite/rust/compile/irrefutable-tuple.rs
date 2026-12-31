@@ -1,6 +1,6 @@
 #![feature(no_core)]
 #![no_core]
-enum E {
+enum E { // { dg-warning "enum is never used" }
     A(i32),
 }
 fn _f((E::A(x), y): (E, i32)) {}

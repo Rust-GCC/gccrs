@@ -30,7 +30,6 @@
 #include "fold-const.h"
 #include "stringpool.h"
 #include "stor-layout.h"
-#include "util/optional.h"
 #include "varasm.h"
 #include "tree-iterator.h"
 #include "tm.h"
@@ -1092,7 +1091,7 @@ static tree
 builtin_remainder_float_call (tree lhs, tree rhs, location_t loc)
 {
   auto builtin_ctx = Rust::Compile::BuiltinsContext::get ();
-  tl::optional<tree> remainder = tl::nullopt;
+  gcc::optional<tree> remainder = gcc::nullopt;
 
   if (TYPE_PRECISION (TREE_TYPE (lhs)) == TYPE_PRECISION (float_type_node))
     remainder = builtin_ctx.lookup_simple_builtin ("__builtin_remainderf");
@@ -1196,6 +1195,30 @@ arithmetic_or_logical_expression (ArithmeticOrLogicalOperator op, tree left,
   return ret;
 }
 
+// Division and Modulus require checks at runtime for integer types. They are:
+// - division by zero
+// - INTEGER_MIN / -1 (which causes an overflow)
+static tree
+build_div_rem_check (tree left, tree right, location_t loc)
+{
+  tree type = TREE_TYPE (left);
+  tree cond = fold_build2_loc (loc, EQ_EXPR, boolean_type_node, right,
+			       build_zero_cst (type));
+
+  if (!TYPE_UNSIGNED (type))
+    {
+      tree lhs_is_min = fold_build2_loc (loc, EQ_EXPR, boolean_type_node, left,
+					 TYPE_MIN_VALUE (type));
+      tree rhs_is_m1 = fold_build2_loc (loc, EQ_EXPR, boolean_type_node, right,
+					build_minus_one_cst (type));
+      tree ovf = fold_build2_loc (loc, TRUTH_ANDIF_EXPR, boolean_type_node,
+				  lhs_is_min, rhs_is_m1);
+      cond
+	= fold_build2_loc (loc, TRUTH_ORIF_EXPR, boolean_type_node, cond, ovf);
+    }
+  return cond;
+}
+
 static bool
 is_overflowing_expr (ArithmeticOrLogicalOperator op)
 {
@@ -1215,7 +1238,7 @@ fetch_overflow_builtins (ArithmeticOrLogicalOperator op)
 {
   auto builtin_ctx = Rust::Compile::BuiltinsContext::get ();
 
-  tl::optional<tree> builtin = NULL_TREE;
+  gcc::optional<tree> builtin = NULL_TREE;
 
   switch (op)
     {
@@ -1254,9 +1277,32 @@ arithmetic_or_logical_expression_checked (ArithmeticOrLogicalOperator op,
   if (error_operand_p (left) || error_operand_p (right))
     return error_mark_node;
 
-  // FIXME: Add `if (!debug_mode)`
-  // No overflow checks for floating point operations or divisions. In that
-  // case, simply assign the result of the operation to the receiver variable
+  // Division checks for integer types
+  // - i32::MIN / -1 (overflow)
+  // - n / 0 check
+  if (!is_floating_point (left)
+      && (op == ArithmeticOrLogicalOperator::DIVIDE
+	  || op == ArithmeticOrLogicalOperator::MODULUS))
+    {
+      left = save_expr (left);
+      right = save_expr (right);
+
+      tree checks = build_div_rem_check (left, right, location);
+
+      auto abort
+	= Rust::Compile::BuiltinsContext::get ().lookup_simple_builtin (
+	  "__builtin_abort");
+      rust_assert (abort);
+      tree abort_call = build_call_expr_loc (location, *abort, 0);
+
+      tree assign = assignment_statement (
+	receiver_var->get_tree (location),
+	arithmetic_or_logical_expression (op, left, right, location), location);
+
+      return build3_loc (location, COND_EXPR, void_type_node, checks,
+			 abort_call, assign);
+    }
+
   if (is_floating_point (left) || !is_overflowing_expr (op))
     return assignment_statement (
       receiver_var->get_tree (location),
@@ -1525,9 +1571,10 @@ array_initializer (tree fndecl, tree block, tree array_type, tree length,
 {
   std::vector<tree> stmts;
 
-  // Temporary array we initialize with the desired value.
+  // Temporary array we initialize with the desired value.  It is read
+  // after the block ends, so it cannot live in the block.
   tree t = NULL_TREE;
-  Bvariable *tmp_array = temporary_variable (fndecl, block, array_type,
+  Bvariable *tmp_array = temporary_variable (fndecl, NULL_TREE, array_type,
 					     NULL_TREE, true, locus, &t);
   tree arr = tmp_array->get_tree (locus);
   stmts.push_back (t);
@@ -2243,9 +2290,11 @@ temporary_variable (tree fndecl, tree bind_tree, tree type_tree, tree init_tree,
     }
 
   tree var;
-  // We can only use create_tmp_var if the type is not addressable.
-  if (!TREE_ADDRESSABLE (type_tree))
+  // Without a scope to live in the temporary is function-wide, which
+  // create_tmp_var can only do for a type that is not addressable.
+  if (bind_tree == NULL_TREE)
     {
+      gcc_assert (!TREE_ADDRESSABLE (type_tree));
       if (DECL_STRUCT_FUNCTION (fndecl) == NULL)
 	push_struct_function (fndecl);
       else
@@ -2256,7 +2305,6 @@ temporary_variable (tree fndecl, tree bind_tree, tree type_tree, tree init_tree,
     }
   else
     {
-      gcc_assert (bind_tree != NULL_TREE);
       var = build_decl (location, VAR_DECL, create_tmp_var_name ("RUSTTMP"),
 			type_tree);
       DECL_ARTIFICIAL (var) = 1;
@@ -2295,7 +2343,7 @@ temporary_variable (tree fndecl, tree bind_tree, tree type_tree, tree init_tree,
 // Make a label.
 
 tree
-label (tree func_tree, tl::optional<GGC::Ident> name, location_t location)
+label (tree func_tree, gcc::optional<GGC::Ident> name, location_t location)
 {
   tree decl;
   if (!name.has_value ())
@@ -2350,7 +2398,7 @@ label_address (tree label, location_t location)
 // Declare or define a new function.
 
 tree
-function (tree functype, GGC::Ident name, tl::optional<GGC::Ident> asm_name,
+function (tree functype, GGC::Ident name, gcc::optional<GGC::Ident> asm_name,
 	  unsigned int flags, location_t location)
 {
   if (error_operand_p (functype))

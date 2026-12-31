@@ -17,8 +17,9 @@
 // <http://www.gnu.org/licenses/>.
 
 #include "rust-hir-type-check-item.h"
-#include "optional.h"
+#include "rust-system.h"
 #include "rust-canonical-path.h"
+#include "rust-compile-type.h"
 #include "rust-diagnostics.h"
 #include "rust-hir-item.h"
 #include "rust-hir-type-check-enumitem.h"
@@ -471,7 +472,7 @@ TypeCheckItem::visit (HIR::TupleStruct &struct_decl)
     = new TyTy::VariantDef (struct_decl.get_mappings ().get_hirid (),
 			    struct_decl.get_mappings ().get_defid (),
 			    struct_decl.get_identifier ().as_string (), ident,
-			    TyTy::VariantDef::VariantType::TUPLE, tl::nullopt,
+			    TyTy::VariantDef::VariantType::TUPLE, gcc::nullopt,
 			    std::move (fields));
   type->get_variants ().push_back (variant);
   if (!validate_adt_size (type))
@@ -511,6 +512,15 @@ TypeCheckItem::visit (HIR::StructStruct &struct_decl)
   const AST::AttrVec &attrs = struct_decl.get_outer_attrs ();
   TyTy::ADTType::ReprOptions repr
     = parse_repr_options (attrs, struct_decl.get_locus ());
+
+  if (repr.repr_kind == TyTy::ADTType::ReprKind::INT)
+    {
+      rust_error_at (struct_decl.get_locus (),
+		     "integer representation cannot be used on structs");
+      infered = new TyTy::ErrorType (struct_decl.get_mappings ().get_hirid ());
+      context->insert_type (struct_decl.get_mappings (), infered);
+      return;
+    }
 
   std::vector<TyTy::VariantDef *> variants;
   auto *type = new TyTy::ADTType (
@@ -581,7 +591,7 @@ TypeCheckItem::visit (HIR::StructStruct &struct_decl)
     = new TyTy::VariantDef (struct_decl.get_mappings ().get_hirid (),
 			    struct_decl.get_mappings ().get_defid (),
 			    struct_decl.get_identifier ().as_string (), ident,
-			    variant_type, tl::nullopt, std::move (fields));
+			    variant_type, gcc::nullopt, std::move (fields));
   type->get_variants ().push_back (variant);
   if (!validate_adt_size (type))
     {
@@ -618,6 +628,12 @@ TypeCheckItem::visit (HIR::Enum &enum_decl)
   const AST::AttrVec &attrs = enum_decl.get_outer_attrs ();
   TyTy::ADTType::ReprOptions repr
     = parse_repr_options (attrs, enum_decl.get_locus ());
+  if (repr.align_packed == TyTy::ADTType::PACKED)
+    {
+      rust_error_at (enum_decl.get_locus (),
+		     "the %<repr(packed)%> attribute cannot be used on enums");
+      return;
+    }
 
   std::vector<TyTy::VariantDef *> variants;
   auto *type = new TyTy::ADTType (
@@ -632,17 +648,43 @@ TypeCheckItem::visit (HIR::Enum &enum_decl)
     region_constraints);
   context->insert_type (enum_decl.get_mappings (), type);
 
-  int64_t discriminant_value = 0;
+  bool has_data_variant = false;
+  bool has_unit_discr = false;
+  bool has_data_discr = false;
+
+  tree repr_tree
+    = Compile::TyTyResolveCompile::compile (Compile::Context::get (),
+					    repr.repr);
+
+  TypeCheckEnumItem::DiscriminantState state
+    = {repr.repr, repr_tree, wi::zero (TYPE_PRECISION (repr_tree)), true, {}};
+  state.discriminant_values.reserve (enum_decl.get_variants ().size ());
+
   for (auto &variant : enum_decl.get_variants ())
     {
       TyTy::VariantDef *field_type
-	= TypeCheckEnumItem::Resolve (*variant, discriminant_value);
+	= TypeCheckEnumItem::Resolve (*variant, state);
       if (field_type)
 	{
-	  discriminant_value++;
 	  type->get_variants ().push_back (field_type);
+
+	  if (field_type->is_data_variant ())
+	    {
+	      has_data_variant = true;
+	      if (variant->has_discriminant ())
+		has_data_discr = true;
+	    }
+	  else if (variant->has_discriminant ())
+	    {
+	      has_unit_discr = true;
+	    }
 	}
     }
+
+  if (repr.repr_kind == TyTy::ADTType::ReprKind::RUST)
+    if (has_data_discr || (has_unit_discr && has_data_variant))
+      rust_error_at (enum_decl.get_locus (), ErrorCode::E0732,
+		     "%<#[repr(inttype)]%> must be specified");
 
   // Check for zero-variant enum compatibility
   if (enum_decl.is_zero_variant ())
@@ -726,7 +768,7 @@ TypeCheckItem::visit (HIR::Union &union_decl)
     = new TyTy::VariantDef (union_decl.get_mappings ().get_hirid (),
 			    union_decl.get_mappings ().get_defid (),
 			    union_decl.get_identifier ().as_string (), ident,
-			    TyTy::VariantDef::VariantType::STRUCT, tl::nullopt,
+			    TyTy::VariantDef::VariantType::STRUCT, gcc::nullopt,
 			    std::move (fields));
   type->get_variants ().push_back (variant);
   if (!validate_adt_size (type))

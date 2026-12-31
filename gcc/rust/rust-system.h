@@ -62,9 +62,13 @@
 #include <iostream>
 #include <iomanip>
 
+// So that check_system_h.h does not complain.
+#define INCLUDE_FUNCTIONAL
 #include "system.h"
 #include "ansidecl.h"
 #include "coretypes.h"
+#include "stdbackport/optional"
+#include "stdbackport/expected"
 
 #include "diagnostic-core.h" /* For error_at and friends.  */
 #include "intl.h"	     /* For _().  */

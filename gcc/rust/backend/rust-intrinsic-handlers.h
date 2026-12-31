@@ -19,6 +19,8 @@
 #ifndef RUST_INTRINSIC_HANDLERS_H
 #define RUST_INTRINSIC_HANDLERS_H
 
+#include "rust-system.h"
+
 #include "rust-compile-context.h"
 #include "rust-gcc.h"
 #include "rust-hir-map.h"
@@ -73,7 +75,7 @@ struct IntrinsicCtx
    * Items can be forward compiled which means we may not need to invoke this
    * code. We might also have already compiled this generic function as well.
    */
-  tl::optional<tree> check_for_cached_intrinsic ();
+  gcc::optional<tree> check_for_cached_intrinsic ();
 
   /**
    * Maybe override the Hir Lookups for the substitutions in this context
@@ -218,6 +220,11 @@ Intrinsic::CompileFn fop_fast (ArithmeticOrLogicalOperator op);
  * This is how rustc does it as well since a lot of the code is reused.
  */
 Intrinsic::CompileFn type_assert (TyAssert assert);
+
+Intrinsic::CompileFn volatile_load (bool is_unaligned);
+Intrinsic::CompileFn volatile_store (bool is_unaligned);
+Intrinsic::CompileFn volatile_copy (bool is_nonoverlapping);
+Intrinsic::CompileFn volatile_set_memory ();
 
 void breakpoint (IntrinsicCtx &ctx);
 

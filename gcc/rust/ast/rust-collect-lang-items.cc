@@ -17,7 +17,6 @@
 // <http://www.gnu.org/licenses/>.
 
 #include "rust-collect-lang-items.h"
-#include "optional.h"
 #include "rust-ast-collector.h"
 #include "rust-ast-visitor.h"
 #include "rust-ast.h"
@@ -30,7 +29,7 @@ namespace Rust {
 namespace AST {
 
 template <typename T>
-tl::optional<LangItem::Kind>
+gcc::optional<LangItem::Kind>
 get_lang_item_attr (const T &maybe_lang_item)
 {
   for (const auto &attr : maybe_lang_item.get_outer_attrs ())
@@ -53,7 +52,7 @@ get_lang_item_attr (const T &maybe_lang_item)
 	}
     }
 
-  return tl::nullopt;
+  return gcc::nullopt;
 }
 
 template <typename T>
@@ -114,14 +113,6 @@ CollectLangItems::visit (AST::EnumItemTuple &item)
 
 void
 CollectLangItems::visit (AST::EnumItemStruct &item)
-{
-  maybe_add_lang_item (item);
-
-  DefaultASTVisitor::visit (item);
-}
-
-void
-CollectLangItems::visit (AST::EnumItemDiscriminant &item)
 {
   maybe_add_lang_item (item);
 

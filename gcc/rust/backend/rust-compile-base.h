@@ -71,6 +71,8 @@ protected:
   bool verify_array_capacities (tree ltype, tree rtype, location_t ltype_locus,
 				location_t rtype_locus);
 
+  void report_non_const_length (HIR::Expr &length);
+
   tree query_compile (HirId ref, TyTy::BaseType *lookup,
 		      const HIR::PathIdentSegment &final_segment,
 		      const Analysis::NodeMapping &mappings,
@@ -109,8 +111,10 @@ protected:
 			      HIR::Expr &const_value_expr, location_t locus,
 			      location_t expr_locus);
 
+  tree compile_enum_discriminant (TyTy::VariantDef *variant);
+
   tree compile_function (bool is_root_item, const std::string &fn_name,
-			 tl::optional<HIR::SelfParam> &self_param,
+			 gcc::optional<HIR::SelfParam> &self_param,
 			 std::vector<HIR::FunctionParam> &function_params,
 			 const HIR::FunctionQualifiers &qualifiers,
 			 HIR::Visibility &visibility, AST::AttrVec &outer_attrs,

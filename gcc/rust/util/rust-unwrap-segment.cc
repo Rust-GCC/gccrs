@@ -16,7 +16,7 @@
 // along with GCC; see the file COPYING3.  If not see
 // <http://www.gnu.org/licenses/>.
 
-#include "ast/rust-path.h"
+#include "ast/nodes/rust-path.h"
 
 namespace Rust {
 
@@ -38,24 +38,24 @@ unwrap_segment_node_id (const AST::PathExprSegment &seg)
   return seg.get_node_id ();
 }
 
-tl::optional<LangItem::Kind>
+gcc::optional<LangItem::Kind>
 unwrap_segment_get_lang_item (const AST::TypePathSegment &seg)
 {
   if (seg.is_lang_item ())
     return seg.get_lang_item ();
-  return tl::nullopt;
+  return gcc::nullopt;
 }
 
-tl::optional<LangItem::Kind>
+gcc::optional<LangItem::Kind>
 unwrap_segment_get_lang_item (const AST::SimplePathSegment &seg)
 {
-  return tl::nullopt;
+  return gcc::nullopt;
 }
 
-tl::optional<LangItem::Kind>
+gcc::optional<LangItem::Kind>
 unwrap_segment_get_lang_item (const AST::PathExprSegment &seg)
 {
-  return tl::nullopt;
+  return gcc::nullopt;
 }
 
 } // namespace Rust

@@ -78,11 +78,11 @@ VisibilityResolver::resolve_module_path (const HIR::SimplePath &restriction,
   // TODO: For the hint, can we point to the original item's definition if
   // present?
 
-  tl::optional<HirId> hid = mappings.lookup_node_to_hir (ref_node_id);
+  gcc::optional<HirId> hid = mappings.lookup_node_to_hir (ref_node_id);
   rust_assert (hid.has_value ());
   auto ref = hid.value ();
 
-  auto crate
+  auto &crate
     = mappings.crate.get_ast_crate (mappings.crate.get_current_crate ());
 
   // we may be dealing with pub(crate)

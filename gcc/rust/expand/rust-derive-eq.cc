@@ -58,7 +58,7 @@ DeriveEq::assert_receiver_is_total_eq_fn (
     stmts.emplace_back (assert_type_is_eq (std::move (type)));
 
   auto block = std::unique_ptr<BlockExpr> (
-    new BlockExpr (std::move (stmts), nullptr, {}, {}, tl::nullopt, loc, loc));
+    new BlockExpr (std::move (stmts), nullptr, {}, {}, gcc::nullopt, loc, loc));
 
   auto self = builder.self_ref_param ();
 
@@ -182,7 +182,6 @@ DeriveEq::visit_enum (Enum &item)
       switch (variant->get_enum_item_kind ())
 	{
 	case EnumItem::Kind::Identifier:
-	case EnumItem::Kind::Discriminant:
 	  // nothing to do as they contain no inner types
 	  continue;
 	case EnumItem::Kind::Tuple:

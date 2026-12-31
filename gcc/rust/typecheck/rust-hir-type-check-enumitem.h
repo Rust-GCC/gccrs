@@ -20,7 +20,6 @@
 #define RUST_HIR_TYPE_CHECK_ENUMITEM
 
 #include "rust-hir-type-check-base.h"
-#include "rust-hir-full.h"
 
 namespace Rust {
 namespace Resolver {
@@ -28,20 +27,31 @@ namespace Resolver {
 class TypeCheckEnumItem : public TypeCheckBase
 {
 public:
+  struct DiscriminantState
+  {
+    TyTy::BaseType *repr_type;
+    tree repr_tree;
+    wide_int last_discriminant;
+    bool uninit_discriminant;
+    std::vector<std::pair<wide_int, location_t>> discriminant_values;
+  };
+
   static TyTy::VariantDef *Resolve (HIR::EnumItem &item,
-				    int64_t last_discriminant);
+				    DiscriminantState &state);
 
 protected:
   void visit (HIR::EnumItem &item);
-  void visit (HIR::EnumItemDiscriminant &item);
   void visit (HIR::EnumItemTuple &item);
   void visit (HIR::EnumItemStruct &item);
 
 private:
-  TypeCheckEnumItem (int64_t last_discriminant);
+  TypeCheckEnumItem (DiscriminantState &state);
+
+  std::unique_ptr<HIR::Expr> discriminant_of (HIR::EnumItem &item);
+  PrimitiveCoreType as_coretype (TyTy::BaseType *ty);
 
   TyTy::VariantDef *variant;
-  int64_t last_discriminant;
+  DiscriminantState &state;
 };
 
 } // namespace Resolver

@@ -169,6 +169,12 @@ const std::unordered_map<std::string, IntrinsicRules>
     {IValue::PREFETCH_WRITE_INSTRUCTION,
      {1, {IRT::ConstPtrFirstGeneric, IRT::I32}, IRT::Unit}},
 
+    // pub fn atomic_store<T: Copy>(dst: *mut T, val: T);
+    {IValue::ATOMIC_STORE,
+     {1, {IRT::MutPtrFirstGeneric, IRT::FirstGeneric}, IRT::Unit}},
+    // pub fn atomic_store_rel<T: Copy>(dst: *mut T, val: T);
+    {IValue::ATOMIC_STORE_REL,
+     {1, {IRT::MutPtrFirstGeneric, IRT::FirstGeneric}, IRT::Unit}},
     // pub unsafe fn atomic_store_seqcst<T: Copy>(_dst: *mut T, _val: T);
     {IValue::ATOMIC_STORE_SEQCST,
      {1, {IRT::MutPtrFirstGeneric, IRT::FirstGeneric}, IRT::Unit}},
@@ -181,6 +187,11 @@ const std::unordered_map<std::string, IntrinsicRules>
     // pub unsafe fn atomic_store_unordered<T: Copy>(_dst: *mut T, _val: T);
     {IValue::ATOMIC_STORE_UNORDERED,
      {1, {IRT::MutPtrFirstGeneric, IRT::FirstGeneric}, IRT::Unit}},
+    // pub fn atomic_load<T: Copy>(src: *const T) -> T;
+    {IValue::ATOMIC_LOAD, {1, {IRT::ConstPtrFirstGeneric}, IRT::FirstGeneric}},
+    // pub fn atomic_load_acq<T: Copy>(src: *const T) -> T;
+    {IValue::ATOMIC_LOAD_ACQ,
+     {1, {IRT::ConstPtrFirstGeneric}, IRT::FirstGeneric}},
     // pub unsafe fn atomic_load_seqcst<T: Copy>(_src: *const T) -> T;
     {IValue::ATOMIC_LOAD_SEQCST,
      {1, {IRT::ConstPtrFirstGeneric}, IRT::FirstGeneric}},
@@ -543,6 +554,33 @@ const std::unordered_map<std::string, IntrinsicRules>
     {IValue::ASSERT_INHABITED, {1, {}, IRT::Unit}},
     // fn assert_maybe_uninit<T>();
     {IValue::ASSERT_UNINIT_VALID, {1, {}, IRT::Unit}},
+
+    // pub fn volatile_copy_nonoverlapping_memory<T>(dst: *mut T, src: *const T,
+    // count: usize)
+    {IValue::VOLATILE_COPY_NONOVERLAPPING_MEMORY,
+     {1,
+      {IRT::MutPtrFirstGeneric, IRT::ConstPtrFirstGeneric, IRT::Usize},
+      IRT::Unit}},
+    // pub fn volatile_copy_memory<T>(dst: *mut T, src: *const T, count: usize)
+    {IValue::VOLATILE_COPY_MEMORY,
+     {1,
+      {IRT::MutPtrFirstGeneric, IRT::ConstPtrFirstGeneric, IRT::Usize},
+      IRT::Unit}},
+    // pub fn volatile_set_memory<T>(dst: *mut T, val: u8, count: usize);
+    {IValue::VOLATILE_SET_MEMORY,
+     {1, {IRT::MutPtrFirstGeneric, IRT::U8, IRT::Usize}, IRT::Unit}},
+    // pub fn volatile_load<T>(src: *const T) -> T;
+    {IValue::VOLATILE_LOAD,
+     {1, {IRT::ConstPtrFirstGeneric}, IRT::FirstGeneric}},
+    // pub fn volatile_store<T>(dst: *mut T, val: T);
+    {IValue::VOLATILE_STORE,
+     {1, {IRT::MutPtrFirstGeneric, IRT::FirstGeneric}, IRT::Unit}},
+    // pub fn unaligned_volatile_load<T>(src: *const T) -> T;
+    {IValue::UNALIGNED_VOLATILE_LOAD,
+     {1, {IRT::ConstPtrFirstGeneric}, IRT::FirstGeneric}},
+    // pub fn unaligned_volatile_store<T>(dst: *mut T, val: T);
+    {IValue::UNALIGNED_VOLATILE_STORE,
+     {1, {IRT::MutPtrFirstGeneric, IRT::FirstGeneric}, IRT::Unit}},
 
     // pub fn fadd_fast<T>(a: T, b: T) -> T
     // same for fsub_fast, fmul_fast, fdiv_fast and frem_fast

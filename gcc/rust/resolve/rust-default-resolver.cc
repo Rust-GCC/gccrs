@@ -17,7 +17,7 @@
 // <http://www.gnu.org/licenses/>.
 
 #include "rust-default-resolver.h"
-#include "optional.h"
+#include "rust-system.h"
 #include "rust-ast-full.h"
 #include "rust-ast-visitor.h"
 #include "rust-ast.h"
@@ -320,15 +320,6 @@ DefaultResolver::visit (AST::EnumItemStruct &item)
 }
 
 void
-DefaultResolver::visit (AST::EnumItemDiscriminant &item)
-{
-  auto inner_fn = [this, &item] () { AST::DefaultASTVisitor::visit (item); };
-
-  ctx.canonical_ctx.scope (item.get_node_id (), item.get_identifier (),
-			   inner_fn);
-}
-
-void
 DefaultResolver::visit (AST::Enum &type)
 {
   auto inner_fn_1 = [this, &type] () { AST::DefaultASTVisitor::visit (type); };
@@ -498,7 +489,7 @@ DefaultResolver::visit (AST::ExternCrate &crate)
 {
   auto &mappings = Analysis::Mappings::get ();
   auto &crate_mappings = mappings.crate;
-  tl::optional<CrateNum> num_opt;
+  gcc::optional<CrateNum> num_opt;
   if (crate.get_referenced_crate () == "self")
     num_opt = crate_mappings.get_current_crate ();
   else

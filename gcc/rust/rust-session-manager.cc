@@ -23,6 +23,7 @@
 #include "rust-desugar-apit.h"
 #include "rust-diagnostics.h"
 #include "rust-expression-yeast.h"
+#include "rust-feature-stability-check.h"
 #include "rust-hir-pattern-analysis.h"
 #include "rust-finalized-name-resolution-context.h"
 #include "rust-location.h"
@@ -134,7 +135,7 @@ infer_crate_name (const std::string &filename)
 static bool
 validate_crate_name (const std::string &crate_name, Error &error)
 {
-  tl::optional<Utf8String> utf8_name_opt
+  gcc::optional<Utf8String> utf8_name_opt
     = Utf8String::make_utf8_string (crate_name);
   if (!utf8_name_opt.has_value ())
     {
@@ -168,7 +169,7 @@ validate_crate_name (const std::string &crate_name, Error &error)
 }
 
 static bool
-has_attribute (AST::Crate crate, std::string attribute)
+has_attribute (AST::Crate &crate, std::string attribute)
 {
   auto &crate_attrs = crate.get_inner_attrs ();
   auto has_attr = [&attribute] (AST::Attribute &attr) {
@@ -619,7 +620,7 @@ Session::compile_crate (const char *filename)
   // parse file here
   /* create lexer and parser - these are file-specific and so aren't instance
    * variables */
-  tl::optional<std::ofstream &> dump_lex_opt = tl::nullopt;
+  gcc::optional<std::ofstream &> dump_lex_opt = gcc::nullopt;
   std::ofstream dump_lex_stream;
   if (options.dump_option_enabled (CompileOptions::LEXER_DUMP))
     {
@@ -643,6 +644,7 @@ Session::compile_crate (const char *filename)
       return;
     }
 
+  lex.skip_start ();
   Parser<Lexer> parser (lex);
 
   // generate crate from parser
@@ -829,6 +831,11 @@ Session::compile_crate (const char *filename)
 
   // Various HIR error passes. The privacy pass happens before the unsafe checks
   Privacy::Resolver::resolve (hir);
+  if (saw_errors ())
+    return;
+
+  // Stability checker (Feature gating for library features)
+  HIR::StabilityChecker (parsed_crate_features).check (parsed_crate);
   if (saw_errors ())
     return;
 
@@ -1090,7 +1097,8 @@ Session::expansion (AST::Crate &crate, Resolver2_0::NameResolutionContext &ctx)
       Resolver2_0::Early early (ctx);
       early.go (crate);
       for (auto &loaded_crate : loaded_crates)
-	ctx.merge (loaded_crate.ctx, loaded_crate.node_id);
+	ctx.merge (loaded_crate.ctx, loaded_crate.node_id,
+		   loaded_crate.macro_use);
       macro_errors = early.get_macro_resolve_errors ();
 
       if (saw_errors ())
@@ -1252,8 +1260,9 @@ Session::dump_hir_pretty (HIR::Crate &crate) const
 
 // imports
 
-tl::expected<Session::LoadedCrate, Session::LoadingError>
-Session::load_extern_crate (const std::string &crate_name, location_t locus)
+gcc::expected<Session::LoadedCrate, Session::LoadingError>
+Session::load_extern_crate (const std::string &crate_name, MacroUse macro_use,
+			    location_t locus)
 {
   auto &crate_mapping = mappings.crate;
   // has it already been loaded?
@@ -1262,7 +1271,7 @@ Session::load_extern_crate (const std::string &crate_name, location_t locus)
       auto resolved_node_id = crate_mapping.crate_num_to_nodeid (*crate_num);
       rust_assert (resolved_node_id);
 
-      return tl::make_unexpected (
+      return gcc::make_unexpected (
 	LoadingError::make_already_loaded (*resolved_node_id));
     }
 
@@ -1293,7 +1302,7 @@ Session::load_extern_crate (const std::string &crate_name, location_t locus)
       && proc_macros.empty ()) // no proc macros
     {
       rust_error_at (locus, "failed to locate crate %qs", import_name.c_str ());
-      return tl::make_unexpected (LoadingError::make_failed_to_locate ());
+      return gcc::make_unexpected (LoadingError::make_failed_to_locate ());
     }
 
   auto extern_crate
@@ -1307,7 +1316,7 @@ Session::load_extern_crate (const std::string &crate_name, location_t locus)
       if (!ok)
 	{
 	  rust_error_at (locus, "failed to load crate metadata");
-	  return tl::make_unexpected (LoadingError::make_failed_to_locate ());
+	  return gcc::make_unexpected (LoadingError::make_failed_to_locate ());
 	}
     }
 
@@ -1318,7 +1327,7 @@ Session::load_extern_crate (const std::string &crate_name, location_t locus)
     {
       rust_error_at (locus, "current crate name %qs collides with this",
 		     current_crate_name.c_str ());
-      return tl::make_unexpected (LoadingError::make_collision ());
+      return gcc::make_unexpected (LoadingError::make_collision ());
     }
 
   // setup mappings
@@ -1341,6 +1350,14 @@ Session::load_extern_crate (const std::string &crate_name, location_t locus)
   Resolver2_0::Early early (ctx);
   early.go (parsed_crate);
   Resolver2_0::Late (ctx).go (parsed_crate);
+
+  auto parsed_crate_features
+    = Features::FeatureCollector{}.collect (parsed_crate);
+  auto fgate = FeatureGate (parsed_crate_features);
+  fgate.visit (parsed_crate);
+  auto defined_lib_features = fgate.take_defined_lib_features ();
+  for (auto &pair : defined_lib_features)
+    mappings.add_defined_extern_lib_feature (pair.first, pair.second);
 
   std::vector<AttributeProcMacro> attribute_macros;
   std::vector<CustomDeriveProcMacro> derive_macros;
@@ -1371,7 +1388,8 @@ Session::load_extern_crate (const std::string &crate_name, location_t locus)
   // always restore the crate_num
   crate_mapping.set_current_crate (saved_crate_num);
 
-  return LoadedCrate{crate_name, parsed_crate.get_node_id (), std::move (ctx)};
+  return LoadedCrate{crate_name, macro_use, parsed_crate.get_node_id (),
+		     std::move (ctx)};
 }
 //
 

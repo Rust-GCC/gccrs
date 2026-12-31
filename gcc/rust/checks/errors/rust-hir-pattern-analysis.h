@@ -24,7 +24,6 @@
 #include "rust-hir-type-check.h"
 #include "rust-system.h"
 #include "rust-tyty.h"
-#include "optional.h"
 #include "rust-hir-visitor.h"
 #include "rust-finalized-name-resolution-context.h"
 
@@ -127,7 +126,6 @@ private:
   virtual void visit (EnumItem &item) override;
   virtual void visit (EnumItemTuple &item) override;
   virtual void visit (EnumItemStruct &item) override;
-  virtual void visit (EnumItemDiscriminant &item) override;
   virtual void visit (Enum &enum_item) override;
   virtual void visit (Union &union_item) override;
   virtual void visit (ConstantItem &const_item) override;
@@ -315,7 +313,7 @@ public:
   bool is_covered_by (const Constructor &c) const;
 
   // Returns the pattern if it is not a wildcard.
-  const tl::optional<DeconstructedPat> &get_pat () const
+  const gcc::optional<DeconstructedPat> &get_pat () const
   {
     rust_assert (pat.has_value ());
     return pat;
@@ -335,9 +333,9 @@ public:
   std::string to_string () const;
 
 private:
-  PatOrWild (tl::optional<DeconstructedPat> pat) : pat (pat) {}
+  PatOrWild (gcc::optional<DeconstructedPat> pat) : pat (pat) {}
 
-  tl::optional<DeconstructedPat> pat;
+  gcc::optional<DeconstructedPat> pat;
 };
 
 class PatStack

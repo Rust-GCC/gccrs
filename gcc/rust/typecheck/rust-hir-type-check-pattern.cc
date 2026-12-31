@@ -69,12 +69,12 @@ TypeCheckPattern::visit (HIR::PathInExpression &pattern)
 
   if (maybe_item)
     {
-      tl::optional<HirId> definition_id
+      gcc::optional<HirId> definition_id
 	= mappings.lookup_node_to_hir (ref_node_id);
       rust_assert (definition_id.has_value ());
       HirId def_id = definition_id.value ();
 
-      tl::optional<HIR::Item *> hir_item = mappings.hir.items.lookup (def_id);
+      gcc::optional<HIR::Item *> hir_item = mappings.hir.items.lookup (def_id);
       // If the path references an item, it must be constants or structs.
       if (hir_item.has_value ())
 	{
@@ -171,8 +171,17 @@ TypeCheckPattern::visit (HIR::TupleStructPattern &pattern)
       return;
     }
 
-  infered = pattern_ty;
-  TyTy::ADTType *adt = static_cast<TyTy::ADTType *> (infered);
+  infered = unify_site (pattern.get_mappings ().get_hirid (),
+			TyTy::TyWithLocation (parent),
+			TyTy::TyWithLocation (pattern_ty, pattern.get_locus ()),
+			pattern.get_locus ());
+  if (infered->get_kind () == TyTy::TypeKind::ERROR)
+    {
+      return;
+    }
+
+  TyTy::BaseType *resolved = infered->destructure ();
+  TyTy::ADTType *adt = static_cast<TyTy::ADTType *> (resolved);
 
   TyTy::VariantDef *variant = nullptr;
   if (adt->is_enum ())
@@ -654,13 +663,23 @@ TypeCheckPattern::visit (HIR::TuplePattern &pattern)
 	  }
 
 	std::vector<TyTy::TyVar> pattern_elems;
+	bool saw_error = false;
 	for (size_t i = 0; i < nitems_to_resolve; i++)
 	  {
 	    auto &p = patterns[i];
 	    TyTy::BaseType *par_type = par.get_field (i);
 
 	    TyTy::BaseType *elem = TypeCheckPattern::Resolve (*p, par_type);
+	    if (elem->get_kind () == TyTy::TypeKind::ERROR)
+	      saw_error = true;
 	    pattern_elems.emplace_back (elem->get_ref ());
+	  }
+
+	if (saw_error)
+	  {
+	    infered
+	      = new TyTy::ErrorType (pattern.get_mappings ().get_hirid ());
+	    break;
 	  }
 	infered = new TyTy::TupleType (pattern.get_mappings ().get_hirid (),
 				       pattern.get_locus (), pattern_elems);
@@ -686,6 +705,7 @@ TypeCheckPattern::visit (HIR::TuplePattern &pattern)
 
 	// Resolve lower patterns
 	std::vector<TyTy::TyVar> pattern_elems;
+	bool saw_error = false;
 	size_t nlower_items_to_resolve
 	  = std::min (lower.size (), par.get_fields ().size ());
 	for (size_t i = 0; i < nlower_items_to_resolve; i++)
@@ -694,6 +714,8 @@ TypeCheckPattern::visit (HIR::TuplePattern &pattern)
 	    TyTy::BaseType *par_type = par.get_field (i);
 
 	    TyTy::BaseType *elem = TypeCheckPattern::Resolve (*p, par_type);
+	    if (elem->get_kind () == TyTy::TypeKind::ERROR)
+	      saw_error = true;
 	    pattern_elems.emplace_back (elem->get_ref ());
 	  }
 
@@ -719,9 +741,17 @@ TypeCheckPattern::visit (HIR::TuplePattern &pattern)
 	    TyTy::BaseType *par_type = par.get_field (rest_end + i);
 
 	    TyTy::BaseType *elem = TypeCheckPattern::Resolve (*p, par_type);
+	    if (elem->get_kind () == TyTy::TypeKind::ERROR)
+	      saw_error = true;
 	    pattern_elems.emplace_back (elem->get_ref ());
 	  }
 
+	if (saw_error)
+	  {
+	    infered
+	      = new TyTy::ErrorType (pattern.get_mappings ().get_hirid ());
+	    break;
+	  }
 	infered = new TyTy::TupleType (pattern.get_mappings ().get_hirid (),
 				       pattern.get_locus (), pattern_elems);
       }
@@ -806,6 +836,11 @@ TypeCheckPattern::visit (HIR::ReferencePattern &pattern)
   TyTy::BaseType *infered_base
     = TypeCheckPattern::Resolve (pattern.get_referenced_pattern (),
 				 ref_ty_ty.get_base ());
+  if (infered_base->get_kind () == TyTy::TypeKind::ERROR)
+    {
+      infered = new TyTy::ErrorType (pattern.get_mappings ().get_hirid ());
+      return;
+    }
   infered = new TyTy::ReferenceType (pattern.get_mappings ().get_hirid (),
 				     TyTy::TyVar (infered_base->get_ref ()),
 				     pattern.is_mut () ? Mutability::Mut

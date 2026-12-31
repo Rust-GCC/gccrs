@@ -68,9 +68,9 @@ protected:
   ImplGenerics setup_impl_generics (
     const std::string &type_name,
     const std::vector<std::unique_ptr<GenericParam>> &type_generics,
-    tl::optional<std::function<std::unique_ptr<TypeParamBound> ()>>
+    gcc::optional<std::function<std::unique_ptr<TypeParamBound> ()>>
       &&extra_bound
-    = tl::nullopt) const;
+    = gcc::nullopt) const;
 
 private:
   // the 4 "allowed" visitors, which a derive-visitor can specify and override
@@ -192,7 +192,6 @@ private:
   virtual void visit (EnumItem &item) override final{};
   virtual void visit (EnumItemTuple &item) override final{};
   virtual void visit (EnumItemStruct &item) override final{};
-  virtual void visit (EnumItemDiscriminant &item) override final{};
   virtual void visit (ConstantItem &const_item) override final{};
   virtual void visit (StaticItem &static_item) override final{};
   virtual void visit (TraitItemType &item) override final{};

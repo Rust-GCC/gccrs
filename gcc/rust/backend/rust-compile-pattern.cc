@@ -25,6 +25,7 @@
 #include "rust-compile-type.h"
 #include "rust-constexpr.h"
 #include "rust-diagnostics.h"
+#include "rust-finalized-name-resolution-context.h"
 #include "rust-hir-pattern-abstract.h"
 #include "rust-hir-pattern.h"
 #include "rust-hir-trait-reference.h"
@@ -1096,6 +1097,61 @@ CompilePatternBindings::visit (HIR::ReferencePattern &pattern)
 }
 
 void
+CompilePatternBindings::visit (HIR::AltPattern &pattern)
+{
+  // Name resolution maps the bindings of later alternatives to the ones of
+  // the first, so bind those to the value from whichever alternative
+  // matched: alt0 ? b0 : alt1 ? b1 : ... : bN.
+  auto &nr_ctx = Resolver2_0::FinalizedNameResolutionContext::get ();
+  std::map<HirId, tree> merged;
+
+  // Go from the last alternative to the first, so that each one can fall
+  // back on the alternatives after it.
+  auto &alts = pattern.get_alts ();
+  for (auto it = alts.rbegin (); it != alts.rend (); ++it)
+    {
+      // Compile this alternative alone and collect the bindings it made.
+      ctx->push_pattern_binding_log ();
+      CompilePatternBindings::Compile (**it, match_scrutinee_expr, ctx);
+      auto bound = ctx->pop_pattern_binding_log ();
+
+      // The last alternative needs no check, it is the one that matched if
+      // none of the earlier ones did.
+      tree check = NULL_TREE;
+      if (it != alts.rbegin ())
+	check
+	  = CompilePatternCheckExpr::Compile (**it, match_scrutinee_expr, ctx);
+
+      for (HirId id : bound)
+	{
+	  tree value = error_mark_node;
+	  bool ok = ctx->lookup_pattern_binding (id, &value);
+	  rust_assert (ok);
+
+	  // Switch to the id of the same variable in the first alternative,
+	  // the arm refers to that one.
+	  auto node = ctx->get_mappings ().lookup_hir_to_node (id);
+	  if (node)
+	    if (auto def
+		= nr_ctx.lookup (*node, Resolver2_0::Namespace::Values))
+	      if (auto def_id = ctx->get_mappings ().lookup_node_to_hir (*def))
+		id = *def_id;
+
+	  // Use the value from this alternative if it matches, otherwise the
+	  // one from the alternatives after it.
+	  auto later = merged.find (id);
+	  if (check != NULL_TREE && later != merged.end ())
+	    value = build3_loc (pattern.get_locus (), COND_EXPR,
+				TREE_TYPE (value), check, value, later->second);
+	  merged[id] = value;
+	}
+    }
+
+  for (auto &binding : merged)
+    ctx->insert_pattern_binding (binding.first, binding.second);
+}
+
+void
 CompilePatternBindings::visit (HIR::IdentifierPattern &pattern)
 {
   if (pattern.has_subpattern ())
@@ -1418,7 +1474,8 @@ CompilePatternLet::visit (HIR::WildcardPattern &pattern)
   tree init_stmt = NULL;
   tree stmt_type = TyTyResolveCompile::compile (ctx, ty);
 
-  Backend::temporary_variable (ctx->peek_fn ().fndecl, NULL_TREE, stmt_type,
+  Backend::temporary_variable (ctx->peek_fn ().fndecl,
+			       ctx->peek_enclosing_scope (), stmt_type,
 			       init_expr, false, pattern.get_locus (),
 			       &init_stmt);
 
@@ -1476,9 +1533,10 @@ CompilePatternLet::visit (HIR::TuplePattern &pattern)
   tree rhs_tuple_type = TYPE_MAIN_VARIANT (TREE_TYPE (init_expr));
   tree init_stmt;
   Bvariable *tmp_var
-    = Backend::temporary_variable (ctx->peek_fn ().fndecl, NULL_TREE,
-				   rhs_tuple_type, init_expr, has_by_ref,
-				   pattern.get_locus (), &init_stmt);
+    = Backend::temporary_variable (ctx->peek_fn ().fndecl,
+				   ctx->peek_enclosing_scope (), rhs_tuple_type,
+				   init_expr, has_by_ref, pattern.get_locus (),
+				   &init_stmt);
   tree access_expr = Backend::var_expression (tmp_var, pattern.get_locus ());
   ctx->add_statement (init_stmt);
 
@@ -1609,7 +1667,8 @@ CompilePatternLet::visit (HIR::StructPattern &pattern)
   tree rhs_type = TYPE_MAIN_VARIANT (TREE_TYPE (init_expr));
   tree init_stmt;
   Bvariable *tmp_var
-    = Backend::temporary_variable (ctx->peek_fn ().fndecl, NULL_TREE, rhs_type,
+    = Backend::temporary_variable (ctx->peek_fn ().fndecl,
+				   ctx->peek_enclosing_scope (), rhs_type,
 				   init_expr, has_by_ref, pattern.get_locus (),
 				   &init_stmt);
   ctx->add_statement (init_stmt);

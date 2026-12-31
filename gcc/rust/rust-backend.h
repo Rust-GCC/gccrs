@@ -28,7 +28,6 @@
 #include "rust-diagnostics.h"
 #include "util/rust-operators.h"
 #include "util/rust-ggc.h"
-#include "util/optional.h"
 #include "tree.h"
 #include "rust-gcc.h"
 
@@ -372,17 +371,19 @@ LocalVariable static_chain_variable (tree function, GGC::Ident name, tree type,
 // the statement or expression which requires creating the temporary
 // variable, and may not be very useful.  This function should
 // return a variable which can be referenced later and should set
-// *PSTATEMENT to a statement which initializes the variable.
+// *PSTATEMENT to a statement which initializes the variable.  With a
+// BIND_TREE the variable is declared in it like a named local, without
+// one it is a function-wide temporary.
 LocalVariable temporary_variable (tree fndecl, tree bind_tree, tree type,
 				  tree init, bool address_is_taken,
 				  location_t location, tree *pstatement);
 
 // Labels.
 
-// Create a new label.  NAME will be tl::nullopt if this is a label
+// Create a new label.  NAME will be gcc::nullopt if this is a label
 // created by the frontend for a loop construct.  The location is
 // where the label is defined.
-tree label (tree, tl::optional<GGC::Ident> name, location_t);
+tree label (tree, gcc::optional<GGC::Ident> name, location_t);
 
 // Create a statement which defines a label.  This statement will be
 // put into the codestream at the point where the label should be
@@ -424,11 +425,11 @@ static const unsigned int function_does_not_return = 1 << 2;
 static const unsigned int function_in_unique_section = 1 << 3;
 
 // Declare or define a function of FNTYPE.
-// NAME is the Go name of the function.  ASM_NAME, if not tl::nullopt,
+// NAME is the Go name of the function.  ASM_NAME, if not gcc::nullopt,
 // is the name that should be used in the symbol table; this
 // will be non-empty if a magic extern comment is used.  FLAGS is
 // bit flags described above.
-tree function (tree fntype, GGC::Ident name, tl::optional<GGC::Ident> asm_name,
+tree function (tree fntype, GGC::Ident name, gcc::optional<GGC::Ident> asm_name,
 	       unsigned int flags, location_t);
 
 // Record PARAM_VARS as the variables to use for the parameters of FUNCTION.

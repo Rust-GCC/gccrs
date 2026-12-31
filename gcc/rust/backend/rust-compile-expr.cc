@@ -18,7 +18,6 @@
 
 #include "rust-compile-expr.h"
 #include "line-map.h"
-#include "optional.h"
 #include "rust-backend.h"
 #include "rust-compile-context.h"
 #include "rust-compile-type.h"
@@ -322,13 +321,11 @@ CompileExpr::visit (HIR::ArithmeticOrLogicalExpr &expr)
 	= LangItem::OperatorToLangItem (expr.get_expr_type ());
       translated = resolve_operator_overload (
 	lang_item_type, expr, lhs, rhs, expr.get_lhs (),
-	tl::optional<std::reference_wrapper<HIR::Expr>> (expr.get_rhs ()));
+	gcc::optional<std::reference_wrapper<HIR::Expr>> (expr.get_rhs ()));
       return;
     }
 
-  bool can_generate_overflow_checks
-    = (ctx->in_fn () && !ctx->const_context_p ()) && flag_overflow_checks;
-  if (!can_generate_overflow_checks)
+  if (!can_generate_overflow_checks (op))
     {
       translated
 	= Backend::arithmetic_or_logical_expression (op, lhs, rhs,
@@ -432,7 +429,7 @@ CompileExpr::visit (HIR::NegationExpr &expr)
       auto lang_item_type = LangItem::NegationOperatorToLangItem (op);
       translated
 	= resolve_operator_overload (lang_item_type, expr, negated_expr,
-				     nullptr, expr.get_expr (), tl::nullopt);
+				     nullptr, expr.get_expr (), gcc::nullopt);
       return;
     }
 
@@ -462,7 +459,7 @@ CompileExpr::visit (HIR::ComparisonExpr &expr)
 
       translated = resolve_operator_overload (
 	lang_item_type, expr, lhs, rhs, expr.get_lhs (),
-	tl::optional<std::reference_wrapper<HIR::Expr>> (expr.get_rhs ()),
+	gcc::optional<std::reference_wrapper<HIR::Expr>> (expr.get_rhs ()),
 	segment);
       return;
     }
@@ -511,6 +508,11 @@ CompileExpr::visit (HIR::TypeCastExpr &expr)
       casted_expr
 	= resolve_adjustments (*adjustments, casted_expr, expr.get_locus ());
     }
+
+  if (const auto &adt = casted_tyty->destructure ()->try_as<TyTy::ADTType> ())
+    if (adt->is_enum ())
+      casted_expr
+	= Backend::struct_field_expression (casted_expr, 0, expr.get_locus ());
 
   translated
     = type_cast_expression (type_to_cast_to, casted_expr, expr.get_locus ());
@@ -678,8 +680,33 @@ CompileExpr::visit (HIR::StructExprStruct &struct_expr)
 	&variant_id);
       rust_assert (ok);
 
-      ok = adt->lookup_variant_by_id (variant_id, &variant);
+      int union_disriminator = -1;
+      ok
+	= adt->lookup_variant_by_id (variant_id, &variant, &union_disriminator);
       rust_assert (ok);
+
+      tree compiled_adt_type = TyTyResolveCompile::compile (ctx, tyty);
+
+      HIR::Expr &discrim_expr = variant->get_discriminant ();
+      tree discrim_expr_node = CompileExpr::Compile (discrim_expr, ctx);
+      tree folded_discrim_expr = fold_expr (discrim_expr_node);
+      tree qualifier = folded_discrim_expr;
+
+      tree enum_root_fields = TYPE_FIELDS (compiled_adt_type);
+      tree payload_root = DECL_CHAIN (enum_root_fields);
+
+      tree payload
+	= Backend::constructor_expression (TREE_TYPE (payload_root), true, {},
+					   union_disriminator,
+					   struct_expr.get_locus ());
+
+      std::vector<tree> ctor_arguments = {qualifier, payload};
+
+      translated
+	= Backend::constructor_expression (compiled_adt_type, 0, ctor_arguments,
+					   -1, struct_expr.get_locus ());
+
+      return;
     }
   else
     {
@@ -823,8 +850,8 @@ CompileExpr::visit (HIR::StructExprStructFields &struct_expr)
   tree folded_discrim_expr = fold_expr (discrim_expr_node);
   tree qualifier = folded_discrim_expr;
 
-  tree enum_root_files = TYPE_FIELDS (compiled_adt_type);
-  tree payload_root = DECL_CHAIN (enum_root_files);
+  tree enum_root_fields = TYPE_FIELDS (compiled_adt_type);
+  tree payload_root = DECL_CHAIN (enum_root_fields);
 
   tree payload = Backend::constructor_expression (TREE_TYPE (payload_root),
 						  adt->is_enum (), arguments,
@@ -982,7 +1009,7 @@ CompileExpr::visit (HIR::LoopExpr &expr)
   ctx->add_statement (ret_var_stmt);
   ctx->push_loop_context (tmp);
 
-  tl::optional<HIR::LoopLabel> loop_label = tl::nullopt;
+  gcc::optional<HIR::LoopLabel> loop_label = gcc::nullopt;
   if (expr.has_loop_label ())
     {
       loop_label = expr.get_loop_label ();
@@ -993,13 +1020,23 @@ CompileExpr::visit (HIR::LoopExpr &expr)
   tree loop_begin_label = loop_labels.first;
   tree loop_end_label = loop_labels.second;
 
-  // label before the loop - continue should goto here
+  std::vector<Bvariable *> locals;
+  location_t start_location = expr.get_loop_block ().get_locus ();
+  tree loop_block = Backend::block (fnctx.fndecl, enclosing_scope, locals,
+				    start_location, start_location);
+  ctx->push_block (loop_block);
+
+  // label at the start of the loop body - continue should goto here, like in
+  // while loops
   ctx->add_statement (loop_begin_label);
 
   // loop body
   tree code_block
     = CompileBlock::compile (expr.get_loop_block (), ctx, nullptr);
-  tree loop_expr = Backend::loop_expression (code_block, expr.get_locus ());
+  ctx->add_statement (code_block);
+  ctx->pop_block ();
+
+  tree loop_expr = Backend::loop_expression (loop_block, expr.get_locus ());
   ctx->add_statement (loop_expr);
 
   ctx->pop_loop_context ();
@@ -1019,9 +1056,9 @@ CompileExpr::visit (HIR::WhileLoopExpr &expr)
   fncontext fnctx = ctx->peek_fn ();
   tree enclosing_scope = ctx->peek_enclosing_scope ();
   ctx->push_loop_context (nullptr);
-  tl::optional<HIR::LoopLabel> loop_label = tl::nullopt;
+  gcc::optional<HIR::LoopLabel> loop_label = gcc::nullopt;
   if (expr.has_loop_label ())
-    loop_label = tl::optional<HIR::LoopLabel> (expr.get_loop_label ());
+    loop_label = gcc::optional<HIR::LoopLabel> (expr.get_loop_label ());
   std::pair<tree, tree> loop_labels = construct_loop_labels (loop_label);
   tree loop_begin_label = loop_labels.first;
   tree loop_end_label = loop_labels.second;
@@ -1080,7 +1117,7 @@ CompileExpr::visit (HIR::BreakExpr &expr)
 					 value, label.get_locus ());
       HirId label_hirid = resolve_nodeid (label.get_mappings ().get_nodeid (),
 					  Resolver2_0::Namespace::Labels);
-      tl::optional<tree> block_label = ctx->lookup_break_label (label_hirid);
+      gcc::optional<tree> block_label = ctx->lookup_break_label (label_hirid);
       rust_assert (block_label.has_value ());
       tree go_to
 	= Backend::goto_statement (block_label.value (), label.get_locus ());
@@ -1129,7 +1166,7 @@ CompileExpr::visit (HIR::BreakExpr &expr)
 	    expr.get_label ().get_mappings ().as_string ().c_str ());
 	  return;
 	}
-      tl::optional<HirId> hid
+      gcc::optional<HirId> hid
 	= ctx->get_mappings ().lookup_node_to_hir (resolved_node_id);
       if (!hid.has_value ())
 	{
@@ -1138,7 +1175,7 @@ CompileExpr::visit (HIR::BreakExpr &expr)
 	}
       auto ref = hid.value ();
 
-      tl::optional<tree> label = ctx->lookup_break_label (ref);
+      gcc::optional<tree> label = ctx->lookup_break_label (ref);
       rust_assert (label.has_value ());
       tree goto_label
 	= Backend::goto_statement (label.value (), expr.get_locus ());
@@ -1179,7 +1216,7 @@ CompileExpr::visit (HIR::ContinueExpr &expr)
 	  return;
 	}
 
-      tl::optional<HirId> hid
+      gcc::optional<HirId> hid
 	= ctx->get_mappings ().lookup_node_to_hir (resolved_node_id);
       if (!hid.has_value ())
 	{
@@ -1187,7 +1224,7 @@ CompileExpr::visit (HIR::ContinueExpr &expr)
 	  return;
 	}
       auto ref = hid.value ();
-      tl::optional<tree> opt_label = ctx->lookup_continue_label (ref);
+      gcc::optional<tree> opt_label = ctx->lookup_continue_label (ref);
       rust_assert (opt_label.has_value ());
       label = opt_label.value ();
     }
@@ -1199,11 +1236,6 @@ void
 CompileExpr::visit (HIR::BorrowExpr &expr)
 {
   tree main_expr = CompileExpr::Compile (expr.get_expr (), ctx);
-  if (RS_DST_FLAG_P (TREE_TYPE (main_expr)))
-    {
-      translated = main_expr;
-      return;
-    }
 
   // const expr needs these to be addressable temps otherwise it cant cope. We
   // get away with this during regular compilation because gcc middle end
@@ -1233,6 +1265,14 @@ CompileExpr::visit (HIR::BorrowExpr &expr)
       : tyty->is<TyTy::PointerType> ()
 	? tyty->as<TyTy::PointerType> ()->get_base ()->is_unsized ()
 	: false;
+
+  // Reborrowing an existing fat pointer (e.g. &*s where s: &str): the
+  // operand already is the fat pointer, so pass it straight through.
+  if (is_fat_ptr && RS_DST_FLAG_P (TREE_TYPE (main_expr)))
+    {
+      translated = main_expr;
+      return;
+    }
 
   if (is_fat_ptr)
     {
@@ -1310,7 +1350,7 @@ CompileExpr::visit (HIR::DereferenceExpr &expr)
       auto lang_item_type = LangItem::Kind::DEREF;
       tree operator_overload_call
 	= resolve_operator_overload (lang_item_type, expr, main_expr, nullptr,
-				     expr.get_expr (), tl::nullopt);
+				     expr.get_expr (), gcc::nullopt);
 
       // rust deref always returns a reference from this overload then we can
       // actually do the indirection
@@ -1506,8 +1546,8 @@ CompileExpr::visit (HIR::MatchExpr &expr)
   // setup the end label so the cases can exit properly
   tree fndecl = fnctx.fndecl;
   location_t end_label_locus = expr.get_locus (); // FIXME
-  // tl::nullopt creates an artificial label
-  tree end_label = Backend::label (fndecl, tl::nullopt, end_label_locus);
+  // gcc::nullopt creates an artificial label
+  tree end_label = Backend::label (fndecl, gcc::nullopt, end_label_locus);
   tree end_label_decl_statement
     = Backend::label_definition_statement (end_label);
 
@@ -1742,7 +1782,7 @@ CompileExpr::visit (HIR::CallExpr &expr)
     {
       if (!FUNCTION_POINTER_TYPE_P (TREE_TYPE (fn_address)))
 	{
-	  rust_error_at (expr.get_locus (),
+	  rust_error_at (expr.get_locus (), ErrorCode::E0015,
 			 "calls in constants are limited to constant "
 			 "functions, tuple structs and tuple variants");
 	  return;
@@ -1753,7 +1793,7 @@ CompileExpr::visit (HIR::CallExpr &expr)
 	  tree fndecl = TREE_OPERAND (fn_address, 0);
 	  if (!DECL_DECLARED_CONSTEXPR_P (fndecl))
 	    {
-	      rust_error_at (expr.get_locus (),
+	      rust_error_at (expr.get_locus (), ErrorCode::E0015,
 			     "calls in constants are limited to constant "
 			     "functions, tuple structs and tuple variants");
 	      return;
@@ -2015,7 +2055,8 @@ CompileExpr::get_receiver_from_dyn (const TyTy::DynamicObjectType *dyn,
 tree
 CompileExpr::resolve_operator_overload (
   LangItem::Kind lang_item_type, HIR::OperatorExprMeta expr, tree lhs, tree rhs,
-  HIR::Expr &lhs_expr, tl::optional<std::reference_wrapper<HIR::Expr>> rhs_expr,
+  HIR::Expr &lhs_expr,
+  gcc::optional<std::reference_wrapper<HIR::Expr>> rhs_expr,
   HIR::PathIdentSegment specified_segment)
 {
   TyTy::FnType *fntype;
@@ -2306,6 +2347,59 @@ CompileExpr::compile_transparent_field_access (TyTy::VariantDef *variant,
   return fold_build1_loc (locus, VIEW_CONVERT_EXPR, field_type, source_expr);
 }
 
+// A float to int cast saturates: NaN becomes 0 and out of range values become
+// the integer type's MIN or MAX. A bare FIX_TRUNC_EXPR is undefined for those,
+// so only use it once the value is known to be in range. These are the same
+// steps as fptoint_sat in rustc_codegen_gcc.
+static tree
+saturating_float_to_int (tree int_type, tree expr, location_t locus)
+{
+  tree float_type = TREE_TYPE (expr);
+  machine_mode float_mode = TYPE_MODE (float_type);
+  int precision = TYPE_PRECISION (int_type);
+  bool is_unsigned = TYPE_UNSIGNED (int_type);
+
+  // the value is used in every check below, only evaluate it once
+  expr = save_expr (expr);
+
+  // values in range are lo <= x < hi, with lo = 0 and hi = 2^N for unsigned
+  // types, lo = -2^(N-1) and hi = 2^(N-1) for signed ones. These are powers
+  // of two, so they are exact in the float type, unlike MAX itself which may
+  // round up.
+  REAL_VALUE_TYPE lo = dconst0;
+  REAL_VALUE_TYPE hi;
+  if (is_unsigned)
+    real_2expN (&hi, precision, float_mode);
+  else
+    {
+      real_2expN (&lo, precision - 1, float_mode);
+      lo = real_value_negate (&lo);
+      real_2expN (&hi, precision - 1, float_mode);
+    }
+  // 2^N can be out of the float type's range (f32 to u128), it is +inf then
+  hi = real_value_truncate (float_mode, hi);
+
+  // x unord x, only true when x is NaN
+  tree is_nan
+    = build2_loc (locus, UNORDERED_EXPR, boolean_type_node, expr, expr);
+  // x < lo
+  tree below = build2_loc (locus, LT_EXPR, boolean_type_node, expr,
+			   build_real (float_type, lo));
+  // x >= hi
+  tree above = build2_loc (locus, GE_EXPR, boolean_type_node, expr,
+			   build_real (float_type, hi));
+  // (int) x, rounding towards zero
+  tree trunc = build1_loc (locus, FIX_TRUNC_EXPR, int_type, expr);
+
+  // is_nan ? 0 : below ? MIN : above ? MAX : trunc
+  tree result = fold_build3_loc (locus, COND_EXPR, int_type, above,
+				 TYPE_MAX_VALUE (int_type), trunc);
+  result = fold_build3_loc (locus, COND_EXPR, int_type, below,
+			    TYPE_MIN_VALUE (int_type), result);
+  return fold_build3_loc (locus, COND_EXPR, int_type, is_nan,
+			  build_zero_cst (int_type), result);
+}
+
 tree
 CompileExpr::type_cast_expression (tree type_to_cast_to, tree expr_tree,
 				   location_t location)
@@ -2322,6 +2416,9 @@ CompileExpr::type_cast_expression (tree type_to_cast_to, tree expr_tree,
     }
   else if (TREE_CODE (type_to_cast_to) == INTEGER_TYPE)
     {
+      if (SCALAR_FLOAT_TYPE_P (TREE_TYPE (expr_tree)))
+	return saturating_float_to_int (type_to_cast_to, expr_tree, location);
+
       tree cast = convert_to_integer (type_to_cast_to, expr_tree);
       // FIXME check for TREE_OVERFLOW?
       return cast;
@@ -2464,7 +2561,7 @@ CompileExpr::array_copied_expr (location_t expr_locus,
 
   if (!TREE_CONSTANT (TYPE_MAX_VALUE (domain)))
     {
-      rust_error_at (expr_locus, "non const capacity domain %qT", array_type);
+      report_non_const_length (elems.get_num_copies_expr ());
       return error_mark_node;
     }
 
@@ -2484,9 +2581,11 @@ CompileExpr::array_copied_expr (location_t expr_locus,
 	       == TyTy::BaseConstType::ConstKind::Value);
   auto &capacity_value = *static_cast<TyTy::ConstValueType *> (capacity_const);
   auto cap_tree = capacity_value.get_value ();
-  if (error_operand_p (cap_tree) || !TREE_CONSTANT (cap_tree))
+  if (error_operand_p (cap_tree))
+    return error_mark_node;
+  if (!TREE_CONSTANT (cap_tree))
     {
-      rust_error_at (expr_locus, "non const num copies %qT", cap_tree);
+      report_non_const_length (elems.get_num_copies_expr ());
       return error_mark_node;
     }
 
@@ -3119,10 +3218,14 @@ CompileExpr::visit (HIR::ClosureExpr &expr)
 }
 
 tree
-CompileExpr::generate_closure_function (HIR::ClosureExpr &expr,
-					TyTy::ClosureType &closure_tyty,
-					tree compiled_closure_tyty)
+CompileExpr::declare_closure_function (HIR::ClosureExpr &expr,
+				       TyTy::ClosureType &closure_tyty,
+				       tree compiled_closure_tyty)
 {
+  tree existing = ctx->lookup_closure_decl (&closure_tyty);
+  if (existing != error_mark_node)
+    return existing;
+
   TyTy::FnType *fn_tyty = nullptr;
   tree compiled_fn_type
     = generate_closure_fntype (expr, closure_tyty, compiled_closure_tyty,
@@ -3133,7 +3236,7 @@ CompileExpr::generate_closure_function (HIR::ClosureExpr &expr,
   const Resolver::CanonicalPath &parent_canonical_path
     = closure_tyty.get_ident ().path;
 
-  tl::optional<NodeId> nid = ctx->get_mappings ().lookup_hir_to_node (
+  gcc::optional<NodeId> nid = ctx->get_mappings ().lookup_hir_to_node (
     expr.get_mappings ().get_hirid ());
   rust_assert (nid.has_value ());
   auto node_id = nid.value ();
@@ -3151,6 +3254,21 @@ CompileExpr::generate_closure_function (HIR::ClosureExpr &expr,
   // insert into the context
   ctx->insert_function_decl (fn_tyty, fndecl);
   ctx->insert_closure_decl (&closure_tyty, fndecl);
+
+  return fndecl;
+}
+
+tree
+CompileExpr::generate_closure_function (HIR::ClosureExpr &expr,
+					TyTy::ClosureType &closure_tyty,
+					tree compiled_closure_tyty)
+{
+  tree fndecl
+    = declare_closure_function (expr, closure_tyty, compiled_closure_tyty);
+  // a generic fn calling the closure may have declared it already, but only
+  // the closure expression compiles the body
+  if (fndecl == error_mark_node || DECL_SAVED_TREE (fndecl) != NULL_TREE)
+    return fndecl;
 
   // setup the parameters
   std::vector<Bvariable *> param_vars;
@@ -3357,6 +3475,27 @@ CompileExpr::generate_possible_fn_trait_call (HIR::CallExpr &expr,
   bool found_closure = ctx->lookup_function_decl (id, &function, dId, fn_sig);
   if (!found_closure)
     {
+      // A closure passed straight into a generic fn is called from that fn's
+      // body before the closure expression itself is compiled, so declare its
+      // function now and leave the body to the closure expression. Closures
+      // are only compiled as FnOnce for now, so this only handles call_once,
+      // which takes the closure by value.
+      auto closure = fn_sig->get_self_type ()
+		       ->destructure ()
+		       ->try_as<TyTy::ClosureType> ();
+      if (closure != nullptr)
+	{
+	  auto closure_expr
+	    = ctx->get_mappings ().hir.exprs.lookup (closure->get_ref ());
+	  rust_assert (closure_expr);
+	  function = declare_closure_function (
+	    static_cast<HIR::ClosureExpr &> (*closure_expr.value ()), *closure,
+	    TyTyResolveCompile::compile (ctx, closure));
+	  found_closure = function != error_mark_node;
+	}
+    }
+  if (!found_closure)
+    {
       // something went wrong we still return true as this was meant to be an fn
       // trait call
       *result = error_mark_node;
@@ -3459,7 +3598,8 @@ CompileExpr::resolve_nodeid (NodeId to_be_resolved, Resolver2_0::Namespace ns)
 }
 
 std::pair<tree, tree>
-CompileExpr::construct_loop_labels (tl::optional<HIR::LoopLabel> opt_loop_label)
+CompileExpr::construct_loop_labels (
+  gcc::optional<HIR::LoopLabel> opt_loop_label)
 {
   fncontext fnctx = ctx->peek_fn ();
   tree break_label_decl = NULL_TREE;
@@ -3467,9 +3607,9 @@ CompileExpr::construct_loop_labels (tl::optional<HIR::LoopLabel> opt_loop_label)
   tree continue_label_decl = NULL_TREE;
   tree continue_label_expr = NULL_TREE;
   location_t label_locus = UNKNOWN_LOCATION;
-  tl::optional<std::string> continue_label_name = tl::nullopt;
-  tl::optional<std::string> break_label_name = tl::nullopt;
-  tl::optional<HirId> label_hirid = tl::nullopt;
+  gcc::optional<std::string> continue_label_name = gcc::nullopt;
+  gcc::optional<std::string> break_label_name = gcc::nullopt;
+  gcc::optional<HirId> label_hirid = gcc::nullopt;
   if (opt_loop_label.has_value ())
     {
       label_locus = opt_loop_label.value ().get_locus ();
@@ -3486,6 +3626,10 @@ CompileExpr::construct_loop_labels (tl::optional<HIR::LoopLabel> opt_loop_label)
   break_label_decl
     = Backend::label (fnctx.fndecl, break_label_name, label_locus);
   break_label_expr = Backend::label_definition_statement (break_label_decl);
+  // these are compiler-made jump targets even when the loop has a name, so
+  // const eval can treat the gotos to them like any other loop jump
+  DECL_ARTIFICIAL (continue_label_decl) = 1;
+  DECL_ARTIFICIAL (break_label_decl) = 1;
   if (label_hirid.has_value ())
     {
       ctx->insert_continue_label (label_hirid.value (), continue_label_decl);
@@ -3494,6 +3638,16 @@ CompileExpr::construct_loop_labels (tl::optional<HIR::LoopLabel> opt_loop_label)
   ctx->push_loop_begin_label (continue_label_decl);
   ctx->push_loop_end_label (break_label_decl);
   return std::make_pair (continue_label_expr, break_label_expr);
+}
+
+bool
+CompileExpr::can_generate_overflow_checks (ArithmeticOrLogicalOperator &op)
+{
+  bool is_div_op = op == ArithmeticOrLogicalOperator::DIVIDE
+		   || op == ArithmeticOrLogicalOperator::MODULUS;
+  bool overflow_checks = (ctx->in_fn () && !ctx->const_context_p ())
+			 && (flag_overflow_checks || is_div_op);
+  return overflow_checks;
 }
 
 } // namespace Compile

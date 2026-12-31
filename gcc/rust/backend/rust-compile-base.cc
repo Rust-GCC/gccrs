@@ -777,7 +777,7 @@ get_abi (const AST::AttrVec &outer_attrs,
 tree
 HIRCompileBase::compile_function (
   bool is_root_item, const std::string &fn_name,
-  tl::optional<HIR::SelfParam> &self_param,
+  gcc::optional<HIR::SelfParam> &self_param,
   std::vector<HIR::FunctionParam> &function_params,
   const HIR::FunctionQualifiers &qualifiers, HIR::Visibility &visibility,
   AST::AttrVec &outer_attrs, location_t locus, HIR::BlockExpr *function_body,
@@ -811,7 +811,7 @@ HIRCompileBase::compile_function (
   auto export_name_attr
     = std::find_if (outer_attrs.begin (), outer_attrs.end (), get_export_name);
 
-  tl::optional<std::string> backend_asm_name = tl::nullopt;
+  gcc::optional<std::string> backend_asm_name = gcc::nullopt;
 
   if (export_name_attr != outer_attrs.end ())
     {
@@ -970,7 +970,7 @@ HIRCompileBase::compile_constant_item (
     receiver, {}, {Backend::typed_identifier ("_", const_type, locus)}, NULL,
     locus);
   tree fndecl
-    = Backend::function (compiled_fn_type, ident, tl::nullopt, 0, locus);
+    = Backend::function (compiled_fn_type, ident, gcc::nullopt, 0, locus);
   TREE_READONLY (fndecl) = 1;
 
   tree enclosing_scope = NULL_TREE;
@@ -1036,6 +1036,26 @@ HIRCompileBase::compile_constant_item (
 }
 
 tree
+HIRCompileBase::compile_enum_discriminant (TyTy::VariantDef *variant)
+{
+  HIR::Expr &discrim_expr = variant->get_discriminant ();
+  HirId id = discrim_expr.get_mappings ().get_hirid ();
+
+  tree cached = NULL_TREE;
+  if (ctx->lookup_const_decl (id, &cached))
+    return cached;
+
+  TyTy::BaseType *discrim_ty = nullptr;
+  bool ok = ctx->get_tyctx ()->lookup_type (id, &discrim_ty);
+  rust_assert (ok);
+
+  // Compile the const expression
+  tree folded = query_compile_const_expr (ctx, discrim_ty, discrim_expr);
+  ctx->insert_const_decl (id, folded);
+  return folded;
+}
+
+tree
 HIRCompileBase::named_constant_expression (tree type_tree,
 					   const std::string &name,
 					   tree const_val, location_t location)
@@ -1096,7 +1116,23 @@ HIRCompileBase::resolve_method_address (TyTy::FnType *fntype,
   auto root = receiver->get_root ();
   auto candidates
     = Resolver::PathProbeImplTrait::Probe (root, segment, trait_ref);
-  if (candidates.size () == 0)
+
+  // The probe matches on the identifier only, so it can also return from the
+  // type namespace, such as an associated type with the same name as the
+  // method. Only function items are relevant here.
+
+  // filter for the possible case of non fn type items
+  std::set<Resolver::PathProbeCandidate> filteredFunctionCandidates;
+  for (auto &candidate : candidates)
+    {
+      rust_debug ("Candidate: %s", candidate.ty->as_string ().c_str ());
+      bool is_fntype = candidate.ty->get_kind () == TyTy::TypeKind::FNDEF;
+      if (!is_fntype)
+	continue;
+
+      filteredFunctionCandidates.insert (candidate);
+    }
+  if (filteredFunctionCandidates.empty ())
     {
       // this means we are defaulting back to the trait_item if
       // possible
@@ -1105,7 +1141,7 @@ HIRCompileBase::resolve_method_address (TyTy::FnType *fntype,
       rust_assert (ok);				    // found
       rust_assert (trait_item_ref->is_optional ()); // has definition
 
-      // FIXME tl::optional means it has a definition and an associated
+      // FIXME gcc::optional means it has a definition and an associated
       // block which can be a default implementation, if it does not
       // contain an implementation we should actually return
       // error_mark_node
@@ -1117,17 +1153,6 @@ HIRCompileBase::resolve_method_address (TyTy::FnType *fntype,
   const Resolver::PathProbeCandidate *selectedCandidate = nullptr;
   rust_debug_loc (expr_locus, "resolved to %lu candidates",
 		  (unsigned long) candidates.size ());
-
-  // filter for the possible case of non fn type items
-  std::set<Resolver::PathProbeCandidate> filteredFunctionCandidates;
-  for (auto &candidate : candidates)
-    {
-      bool is_fntype = candidate.ty->get_kind () == TyTy::TypeKind::FNDEF;
-      if (!is_fntype)
-	continue;
-
-      filteredFunctionCandidates.insert (candidate);
-    }
 
   // look for the exact fntype
   for (auto &candidate : filteredFunctionCandidates)
@@ -1185,6 +1210,35 @@ HIRCompileBase::unit_expression (location_t locus)
 {
   tree unit_type = TyTyResolveCompile::get_unit_type (ctx);
   return Backend::constructor_expression (unit_type, false, {}, -1, locus);
+}
+
+// rustc reports a local in an array length as E0435
+// shortcut: only a bare path is checked, `n + 1` gets the plain message
+void
+HIRCompileBase::report_non_const_length (HIR::Expr &length)
+{
+  bool is_local = false;
+  if (length.get_expression_type () == HIR::Expr::ExprType::Path)
+    {
+      auto &nr_ctx = Resolver2_0::FinalizedNameResolutionContext::get ();
+      auto def = nr_ctx.lookup (length.get_mappings ().get_nodeid (),
+				Resolver2_0::Namespace::Values);
+      gcc::optional<HirId> hid = gcc::nullopt;
+      if (def)
+	hid = ctx->get_mappings ().lookup_node_to_hir (*def);
+
+      Bvariable *var = nullptr;
+      tree binding = NULL_TREE;
+      is_local = hid.has_value ()
+		 && (ctx->lookup_var_decl (*hid, &var)
+		     || ctx->lookup_pattern_binding (*hid, &binding));
+    }
+
+  if (is_local)
+    rust_error_at (length.get_locus (), ErrorCode::E0435,
+		   "attempt to use a non-constant value in a constant");
+  else
+    rust_error_at (length.get_locus (), "array length is not a constant");
 }
 
 } // namespace Compile
