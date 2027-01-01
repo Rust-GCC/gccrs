@@ -229,21 +229,6 @@ SubstitutionParamMapping::fill_param_ty (
   return true;
 }
 
-void
-SubstitutionParamMapping::override_context ()
-{
-  if (!param->can_resolve ())
-    return;
-
-  auto &mappings = Analysis::Mappings::get ();
-  auto context = Resolver::TypeCheckContext::get ();
-
-  context->insert_type (
-    Analysis::NodeMapping (mappings.crate.get_current_crate (), UNKNOWN_NODEID,
-			   param->get_ref (), UNKNOWN_LOCAL_DEFID),
-    param->resolve ());
-}
-
 SubstitutionArg::SubstitutionArg (const SubstitutionParamMapping *param,
 				  BaseType *argument)
   : param (param), argument (argument)
@@ -586,13 +571,20 @@ SubstitutionRef::clone_substs () const
   return clone;
 }
 
-void
-SubstitutionRef::override_context ()
+std::unordered_map<HirId, BaseType *>
+SubstitutionRef::get_param_bindings () const
 {
+  std::unordered_map<HirId, BaseType *> bindings;
   for (auto &sub : substitutions)
     {
-      sub.override_context ();
+      // an argument that is a parameter itself replaces the parameter here, so
+      // use the id of the declaration
+      HirId id = sub.get_generic_param ().get_mappings ().get_hirid ();
+      BaseType *argument = sub.get_param_ty ()->resolve ();
+      if (argument->get_ref () != id)
+	bindings[id] = argument;
     }
+  return bindings;
 }
 
 bool

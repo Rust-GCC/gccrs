@@ -84,11 +84,7 @@ CompileTraitItem::visit (HIR::TraitItemFunc &func)
 	}
     }
 
-  if (fntype->has_substitutions_defined ())
-    {
-      // override the Hir Lookups for the substituions in this context
-      fntype->override_context ();
-    }
+  Resolver::ParamBindingsGuard bindings (*fntype);
 
   auto &nr_ctx = Resolver2_0::FinalizedNameResolutionContext::get ();
 

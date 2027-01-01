@@ -63,10 +63,6 @@ public:
 
   Identifier get_type_representation () const;
 
-  // this is used for the backend to override the HirId ref of the param to
-  // what the concrete type is for the rest of the context
-  void override_context ();
-
   bool needs_substitution () const;
 
   location_t get_param_locus () const;
@@ -289,7 +285,8 @@ public:
 
   std::vector<SubstitutionParamMapping> clone_substs () const;
 
-  void override_context ();
+  // What each parameter stands for, by the HirId of its declaration
+  std::unordered_map<HirId, BaseType *> get_param_bindings () const;
 
   bool needs_substitution () const;
 

@@ -78,11 +78,6 @@ struct IntrinsicCtx
   gcc::optional<tree> check_for_cached_intrinsic ();
 
   /**
-   * Maybe override the Hir Lookups for the substitutions in this context
-   */
-  void maybe_override_ctx ();
-
-  /**
    * Compile the function proper to TREE
    */
   void compile_intrinsic_function ();

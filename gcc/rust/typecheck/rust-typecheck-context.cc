@@ -138,6 +138,18 @@ TypeCheckContext::insert_adt_substitution (
 bool
 TypeCheckContext::lookup_type (HirId id, TyTy::BaseType **type) const
 {
+  // the innermost function comes first
+  for (auto bindings = param_bindings.rbegin ();
+       bindings != param_bindings.rend (); ++bindings)
+    {
+      auto it = bindings->find (id);
+      if (it != bindings->end ())
+	{
+	  *type = it->second;
+	  return true;
+	}
+    }
+
   auto it = resolved.find (id);
   if (it == resolved.end ())
     return false;
@@ -359,6 +371,20 @@ TypeCheckContext::pop_impl_trait_context ()
   auto back = peek_impl_trait_context ();
   impl_trait_frame_stack.pop_back ();
   return back;
+}
+
+void
+TypeCheckContext::push_param_bindings (
+  std::unordered_map<HirId, TyTy::BaseType *> bindings)
+{
+  param_bindings.push_back (std::move (bindings));
+}
+
+void
+TypeCheckContext::pop_param_bindings ()
+{
+  rust_assert (!param_bindings.empty ());
+  param_bindings.pop_back ();
 }
 
 struct ImplTraitContextFrame

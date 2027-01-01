@@ -259,6 +259,11 @@ public:
   struct ImplTraitContextFrame pop_impl_trait_context ();
   struct ImplTraitContextFrame peek_impl_trait_context ();
 
+  // What the parameters of a generic function stand for while it is compiled
+  void
+  push_param_bindings (std::unordered_map<HirId, TyTy::BaseType *> bindings);
+  void pop_param_bindings ();
+
   void insert_trait_reference (DefId id, TraitReference &&ref);
   bool lookup_trait_reference (DefId id, TraitReference **ref);
 
@@ -356,6 +361,7 @@ private:
   std::map<HirId, TyTy::BaseType *> resolved;
   std::map<std::pair<DefId, std::vector<HirId>>, TyTy::ADTType *>
     adt_substitutions;
+  std::vector<std::unordered_map<HirId, TyTy::BaseType *>> param_bindings;
   std::set<DefId> function_bodies_pending;
   std::vector<std::unique_ptr<TyTy::BaseType>> builtins;
   std::vector<std::pair<TypeCheckContextItem, TyTy::BaseType *>>
@@ -642,6 +648,21 @@ public:
 
 private:
   Resolver::TypeCheckContext &ctx;
+};
+
+class ParamBindingsGuard
+{
+public:
+  ParamBindingsGuard (TyTy::SubstitutionRef &subst)
+    : ctx (*TypeCheckContext::get ())
+  {
+    ctx.push_param_bindings (subst.get_param_bindings ());
+  }
+
+  ~ParamBindingsGuard () { ctx.pop_param_bindings (); }
+
+private:
+  TypeCheckContext &ctx;
 };
 
 } // namespace Resolver

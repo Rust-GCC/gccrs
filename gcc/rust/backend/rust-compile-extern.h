@@ -114,9 +114,7 @@ public:
 	return;
       }
 
-    if (fntype->has_substitutions_defined ())
-      // override the HIR lookups for the substitutions in this context
-      fntype->override_context ();
+    Resolver::ParamBindingsGuard bindings (*fntype);
 
     if (fntype->get_abi () == ABI::INTRINSIC)
       {
