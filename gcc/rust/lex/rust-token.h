@@ -205,8 +205,7 @@ enum PrimitiveCoreType
   RS_TOKEN_KEYWORD_2015 (VIRTUAL, "virtual") /* unused */                      \
   RS_TOKEN_KEYWORD_2015 (WHERE, "where")                                       \
   RS_TOKEN_KEYWORD_2015 (WHILE, "while")                                       \
-  RS_TOKEN_KEYWORD_2015 (YIELD, "yield") /* unused */                          \
-  RS_TOKEN (LAST_TOKEN, "<last-token-marker>")
+  RS_TOKEN_KEYWORD_2015 (YIELD, "yield") /* unused */
 
 // Contains all token types. Crappy implementation via x-macros.
 enum TokenId
